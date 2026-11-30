@@ -1,7 +1,7 @@
 #!/bin/bash -l
 # One segment of a TABLES case on a Casper GPU: a run of run_case.jl that stops before the wall time of
 # its job. When the segment ends it submits the next one, which continues from the last checkpoint,
-# or the job that animates the case once it is complete.
+# or the jobs that animate the case and compute its spectra once it is complete.
 #
 # Submitted by submit_case.sh, which sets the resources, the name and the log file on the qsub
 # command line.
@@ -61,8 +61,9 @@ trap 'kill $gpu_monitor 2> /dev/null || true' EXIT
 time "${julia_command[@]}" "$CODE/run_case.jl" "$CASE" 2>&1 | tee "$RUN_DIR/logs/segment$SEGMENT.out"
 
 if [ -e "$RUN_DIR/$CASE.done" ]; then
-    echo "$CASE is complete: submitting its animation"
+    echo "$CASE is complete: submitting its animation and its spectra"
     "$CODE/jobs/submit_case.sh" --animate "$RUN_DIR"
+    "$CODE/jobs/submit_case.sh" --spectra "$RUN_DIR"
 elif [ "$SEGMENT" -lt "$MAX_SEGMENTS" ]; then
     echo "$CASE is not complete: submitting segment $((SEGMENT + 1))"
     "$CODE/jobs/submit_case.sh" --continue "$RUN_DIR" $((SEGMENT + 1))
