@@ -92,8 +92,7 @@ function regrid(series, levels)
     return xnodes(grid, ℓx), surface, frames
 end
 
-plot_top = min(Lz, 3000) # the damping layer starts at 3 km
-levels = range(10, plot_top, step = 20)
+levels = range(10, Lz, step = 20)
 
 x_w, _, w_frames = regrid(w, levels)
 x_θ, surface, θ_frames = regrid(θ, levels)
@@ -117,7 +116,10 @@ level_heights = [znode(i, 1, only(w_xy.indices[3]), grid, Center(), Center(), Fa
 #####
 
 km = 1e-3
-finite(frames) = filter(isfinite, reduce(vcat, vec.(frames)))
+
+# The colour limits are those of the flow below the damping layer, which starts at 3 km
+undamped = levels .< 3000
+finite(frames) = filter(isfinite, reduce(vcat, [vec(frame[:, undamped]) for frame in frames]))
 w_limit = max(0.1, round(quantile(abs.(finite(w_frames)), 0.999), sigdigits = 1))
 u_limit = max(0.1, round(quantile(abs.(finite(u_frames)), 0.999), sigdigits = 1))
 isentropes = 280:0.5:330
@@ -138,10 +140,10 @@ end
 "Size of the largest panel that fits in `width × height` with the aspect ratio of a `Lx × Ly` domain."
 panel_size(Lx, Ly, width, height) = round.(Int, (min(width, height * Lx / Ly), min(height, width * Ly / Lx)))
 
-# Every panel keeps the aspect ratio of the data. With the 10.24 km × 20.48 km of the protocol, the
-# sizes give a figure of about 1280 × 720.
-xy_width, xy_height = panel_size(Lx, Ly, 400, 570)
-xz_width, xz_height = panel_size(Lx, plot_top, 1040 - xy_width, 240)
+# Every panel shows the whole domain and keeps the aspect ratio of the data. With the
+# 10.24 km × 20.48 km × 5 km of the protocol, the sizes give a figure of about 1180 × 790.
+xy_width, xy_height = panel_size(Lx, Ly, 400, 640)
+xz_width, xz_height = panel_size(Lx, Lz, 1040 - xy_width, 300)
 
 fig = Figure(fontsize = 15)
 Label(fig[0, 1:2], title, fontsize = 17, tellwidth = false)
@@ -162,7 +164,7 @@ panels = ((1, "Vertical velocity in an x-z slice", x_w, w_frames, θ_frames, w_l
 
 for (row, panel_title, x, frames, θ_contours, limit, label) in panels
     ax = Axis(right[row, 1]; title = panel_title, ylabel = "z (km)",
-              width = xz_width, height = xz_height, limits = ((0, Lx * km), (0, plot_top * km)))
+              width = xz_width, height = xz_height, limits = ((0, Lx * km), (0, Lz * km)))
     row == 2 ? (ax.xlabel = "x (km)") : hidexdecorations!(ax, grid = false)
 
     hm = heatmap!(ax, x .* km, levels .* km, @lift(frames[$n]);
