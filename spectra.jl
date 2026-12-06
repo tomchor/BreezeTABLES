@@ -2,9 +2,9 @@
 #
 #     julia --project spectra.jl output_directory case_name
 #
-# Reads `case_name_snapshot.nc`, written by run_case.jl, from `output_directory` and writes
-# `case_name_spectra.nc` there. The file has one spectrum of `u`, `v`, `w`, `t` and `p` at every x
-# and at every level of the snapshot, with the wavenumber `kappa` in the place of y.
+# Reads `tables-case_name_snapshot.nc`, written by run_case.jl, from `output_directory` and writes
+# `tables-case_name_spectra.nc` there. The file has one spectrum of `u`, `v`, `w`, `t` and `p` at
+# every x and at every level of the snapshot, with the wavenumber `kappa` in the place of y.
 #
 # The protocol does not say how the spectra are normalized. This script makes the usual choice for
 # turbulence: the one-sided spectral density E(κ) at the angular wavenumbers κ = 2π n / Ly, with
@@ -25,8 +25,8 @@ using Printf
 output_directory = ARGS[1]
 case_name = ARGS[2]
 
-snapshot_file = joinpath(output_directory, case_name * "_snapshot.nc")
-spectra_file = joinpath(output_directory, case_name * "_spectra.nc")
+snapshot_file = joinpath(output_directory, "tables-" * case_name * "_snapshot.nc")
+spectra_file = joinpath(output_directory, "tables-" * case_name * "_spectra.nc")
 
 # Names of the protocol, with what each field is and the units of its spectral density
 fields = (u = ("wind component along x", "m3 s-2"),

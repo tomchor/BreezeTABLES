@@ -2,12 +2,13 @@
 #
 #     julia --project animate.jl output_directory case_name [animations_directory]
 #
-# Reads `case_name_slices.jld2` (instantaneous x-z slices), `case_name_xy_slices.jld2` (instantaneous
-# x-y slices) and `case_name_sections.jld2` (averages along y) from `output_directory`. The three
-# files must have been saved at the same times, which is the default of run_case.jl.
+# Reads `tables-case_name_slices.jld2` (instantaneous x-z slices), `tables-case_name_xy_slices.jld2`
+# (instantaneous x-y slices) and `tables-case_name_sections.jld2` (averages along y) from
+# `output_directory`. The three files must have been saved at the same times, which is the default
+# of run_case.jl.
 #
-# Writes `run.mp4` and `run_final.png` to `animations_directory`, where `run` is the name of the
-# output directory. Without a third argument, that is animations/ next to this script.
+# Writes `tables-run.mp4` and `tables-run_final.png` to `animations_directory`, where `run` is the
+# name of the output directory. Without a third argument, that is animations/ next to this script.
 #
 # Left panel: vertical velocity in the x-y slice, which is on a model level. Top right panel: vertical
 # velocity in the x-z slice. Bottom right panel: wind across the ridge, averaged along the ridge.
@@ -29,9 +30,9 @@ animations_directory = length(ARGS) > 2 ? ARGS[3] : joinpath(@__DIR__, "animatio
 # An animation is named after its run, so that two runs of a case do not overwrite each other's
 run_name = basename(realpath(output_directory))
 
-slices_file = joinpath(output_directory, case_name * "_slices.jld2")
-xy_slices_file = joinpath(output_directory, case_name * "_xy_slices.jld2")
-sections_file = joinpath(output_directory, case_name * "_sections.jld2")
+slices_file = joinpath(output_directory, "tables-" * case_name * "_slices.jld2")
+xy_slices_file = joinpath(output_directory, "tables-" * case_name * "_xy_slices.jld2")
+sections_file = joinpath(output_directory, "tables-" * case_name * "_sections.jld2")
 
 w = FieldTimeSeries(slices_file, "w")
 θ = FieldTimeSeries(slices_file, "θ")
@@ -191,13 +192,13 @@ resize_to_layout!(fig)
 
 mkpath(animations_directory)
 
-movie_file = joinpath(animations_directory, run_name * ".mp4")
+movie_file = joinpath(animations_directory, "tables-" * run_name * ".mp4")
 record(fig, movie_file, eachindex(times); framerate = 15) do frame
     n[] = frame
 end
 
 n[] = length(times)
-image_file = joinpath(animations_directory, run_name * "_final.png")
+image_file = joinpath(animations_directory, "tables-" * run_name * "_final.png")
 save(image_file, fig)
 
 @info "Wrote $movie_file and $image_file"

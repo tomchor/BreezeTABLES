@@ -60,7 +60,7 @@ trap 'kill $gpu_monitor 2> /dev/null || true' EXIT
 
 time "${julia_command[@]}" "$CODE/run_case.jl" "$CASE" 2>&1 | tee "$RUN_DIR/logs/segment$SEGMENT.out"
 
-if [ -e "$RUN_DIR/$CASE.done" ]; then
+if [ -e "$RUN_DIR/tables-$CASE.done" ]; then
     echo "$CASE is complete: submitting its animation and its spectra"
     "$CODE/jobs/submit_case.sh" --animate "$RUN_DIR"
     "$CODE/jobs/submit_case.sh" --spectra "$RUN_DIR"
