@@ -49,7 +49,7 @@ w = FieldTimeSeries(file_prefix * "_slices.jld2", "w")
 
 grid = θ.grid
 times = θ.times
-Nx, Ny, Nz = size(grid)
+Nz = size(grid, 3)
 
 x = xnodes(grid, Center())
 center_heights = level_heights(grid, Center(), Center())
@@ -113,7 +113,7 @@ function at_levels(data, heights, levels)
     return interpolated
 end
 
-# Like the organizers' routine, which interpolates fields at cell centers
+# The vertical velocity at cell centers, which is where interpolate_output.py interpolates it from
 at_cell_centers(w) = (w[:, 1:end-1] .+ w[:, 2:end]) ./ 2
 
 "Return `common - reference`, with `Inf` where only one of the two has a value."
