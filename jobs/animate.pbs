@@ -2,9 +2,10 @@
 # Animate a TABLES run with animate.jl, on a Casper CPU node. Submitted by submit_case.sh.
 #
 # Variables passed with `qsub -v`:
-#   RUN_DIR          directory of the run: holds settings.env and the output, and gets the animation
+#   RUN_DIR          directory of the run: holds settings.env and the output
 #   ANIMATION_CODE   directory of animate.jl and of its Julia environment: the repository, or the copy
 #                    of the code in a run directory
+#   ANIMATIONS       directory that gets the animation
 #PBS -A UMCP0061
 #PBS -q casper
 #PBS -l job_priority=regular
@@ -30,6 +31,6 @@ echo "job $PBS_JOBID, animation of $RUN on $(hostname), $(date)"
 echo "animate.jl of $ANIMATION_CODE"
 
 time julia +1.13 --startup-file=no --project="$ANIMATION_CODE" --threads="${NCPUS:-4}" --pkgimages=no \
-     "$ANIMATION_CODE/animate.jl" "$RUN_DIR" "$CASE" 2>&1 | tee "$RUN_DIR/logs/animation.out"
+     "$ANIMATION_CODE/animate.jl" "$RUN_DIR" "$CASE" "$ANIMATIONS" 2>&1 | tee "$RUN_DIR/logs/animation.out"
 
 echo "finished $(date)"

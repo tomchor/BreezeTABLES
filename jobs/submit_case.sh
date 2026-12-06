@@ -9,7 +9,8 @@
 # Each job (run_case.pbs) is one segment of the run: it stops before its wall time, writes a
 # checkpoint and submits the next segment, which continues from it. The last one writes the
 # statistics and the snapshot and submits the animation (animate.pbs) and the spectra (spectra.pbs).
-# Everything goes to the run directory output/$RUN of the repository, which git ignores.
+# The output goes to the run directory output/$RUN of the repository, and the animation to
+# animations/ of the repository. Git ignores what is in both.
 #
 # The jobs use a copy of the scripts and of the Julia environment that is taken here, in code/ of
 # the run directory, so that later changes to the repository do not reach a run that is under way.
@@ -51,7 +52,10 @@ submit_segment() { # <run directory> <segment>
 
 submit_animation() { # <run directory>
     source "$1/settings.env"
-    qsub -N "$RUN-movie" -o "$1/logs/animation.pbs.log" -v "RUN_DIR=$1,ANIMATION_CODE=$repository" \
+
+    # The settings of a run made before the animations had their own directory do not have ANIMATIONS
+    qsub -N "$RUN-movie" -o "$1/logs/animation.pbs.log" \
+         -v "RUN_DIR=$1,ANIMATION_CODE=$repository,ANIMATIONS=${ANIMATIONS:-$repository/animations}" \
          "$repository/jobs/animate.pbs"
 }
 
@@ -121,6 +125,7 @@ echo "$(git -C "$repository" describe --always --dirty) of $repository" > "$run_
     echo "RUN=$RUN"
     echo "CASE=$CASE"
     echo "CODE=$run_directory/code"
+    echo "ANIMATIONS=$repository/animations"
     echo "GPU_TYPE=$GPU_TYPE"
     echo "WALLTIME=$WALLTIME"
     echo "MAX_SEGMENTS=$MAX_SEGMENTS"
