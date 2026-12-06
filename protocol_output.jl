@@ -5,9 +5,9 @@
 #   - the turbulence statistics, accumulated during the last 30 minutes (Sections 3 and 4), and
 #   - the snapshot of the final state (Section 3.1).
 #
-# Both are written on model levels. Interpolating them to the common grid of Section 5, computing
-# the spectra from the snapshot, and writing the files under the names the protocol asks for are
-# post-processing steps that are not implemented yet.
+# Both are written on model levels. interpolate_output.py interpolates them to the common grid of
+# Section 5 with the organizers' routine. Computing the spectra from the snapshot and writing the
+# files under the names the protocol asks for are post-processing steps that are not implemented yet.
 #
 # Not available without an explicit closure: the subfilter-scale stresses and heat fluxes
 # (`*_sfs`) and the dissipation rates (`eps`, `eps_t`).
