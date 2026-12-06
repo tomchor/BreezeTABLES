@@ -1,5 +1,6 @@
 #!/bin/bash
-# Submit a TABLES case to a Casper GPU as a chain of jobs, followed by the job that animates it.
+# Submit a TABLES case to a Casper GPU as a chain of jobs, followed by the jobs that animate it and
+# interpolate its output to the common grid.
 #
 #     jobs/submit_case.sh flat_u00            # the protocol at full size
 #     jobs/submit_case.sh flat_u00 RUN=test WALLTIME=00:30:00 TABLES_WALL_TIME_LIMIT=600 \
@@ -7,8 +8,8 @@
 #
 # Each job (run_case.pbs) is one segment of the run: it stops before its wall time, writes a
 # checkpoint and submits the next segment, which continues from it. The last one writes the
-# statistics and the snapshot and submits the animation (animate.pbs). Everything goes to the run
-# directory /glade/derecho/scratch/$USER/BreezeTABLES/$RUN.
+# statistics and the snapshot and submits the animation (animate.pbs) and the interpolation
+# (interpolate.pbs). Everything goes to the run directory /glade/derecho/scratch/$USER/BreezeTABLES/$RUN.
 #
 # The jobs use a copy of the scripts and of the Julia environment that is taken here, in code/ of
 # the run directory, so that later changes to the repository do not reach a run that is under way.
@@ -24,15 +25,16 @@
 #
 # The settings are written to settings.env in the run directory and apply to every segment.
 #
-# To continue a run by hand, for example after a job failed, and to animate a run by hand,
-# complete or not:
+# To continue a run by hand, for example after a job failed, and to animate a run or interpolate
+# its output by hand, complete or not:
 #
 #     jobs/submit_case.sh --continue <run directory> <segment>
 #     jobs/submit_case.sh --animate <run directory>
+#     jobs/submit_case.sh --interpolate <run directory>
 #
-# A segment always uses the copy of the code in the run directory. The animation uses the animate.jl
-# that belongs to the submit_case.sh that is called: called from the repository, --animate animates
-# a run again after animate.jl has changed.
+# A segment always uses the copy of the code in the run directory. The animation and the
+# interpolation use the scripts that belong to the submit_case.sh that is called: called from the
+# repository, --animate animates a run again after animate.jl has changed.
 set -euo pipefail
 
 # The repository, or its copy in a run directory when a job of the chain calls this script
@@ -53,9 +55,17 @@ submit_animation() { # <run directory>
          "$repository/jobs/animate.pbs"
 }
 
+submit_interpolation() { # <run directory>
+    source "$1/settings.env"
+    qsub -N "$RUN-interpolation" -o "$1/logs/interpolation.pbs.log" \
+         -v "RUN_DIR=$1,INTERPOLATION_CODE=$repository" \
+         "$repository/jobs/interpolate.pbs"
+}
+
 case ${1:-} in
     --continue) submit_segment "$2" "$3"; exit ;;
     --animate) submit_animation "$2"; exit ;;
+    --interpolate) submit_interpolation "$2"; exit ;;
 esac
 
 CASE=$1
@@ -96,8 +106,12 @@ fi
 
 mkdir -p "$run_directory/logs" "$run_directory/code"
 
-cp "$repository"/*.jl "$repository"/*.toml "$run_directory/code"
+cp "$repository"/*.jl "$repository"/*.py "$repository"/*.toml "$run_directory/code"
 cp -r "$repository/jobs" "$run_directory/code"
+
+# The organizers' interpolation routine, where interpolate_output.py looks for it
+mkdir -p "$run_directory/code/Rauchoecker_QJRMS_TABLES"
+cp -r "$repository/Rauchoecker_QJRMS_TABLES/interpolation_routine" "$run_directory/code/Rauchoecker_QJRMS_TABLES"
 echo "$(git -C "$repository" describe --always --dirty) of $repository" > "$run_directory/code/source"
 
 {
