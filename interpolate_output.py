@@ -201,6 +201,9 @@ def interpolate_file(source_path, target_path):
     with xr.open_dataset(source_path, decode_times=False) as source:
         centered = at_cell_centers(source)
 
+    # Frees the fields on cell faces, which take gigabytes in a snapshot
+    del source
+
     target = interpolate(centered)
 
     target.attrs = {**centered.attrs, "vertical_grid": vertical_grid}
