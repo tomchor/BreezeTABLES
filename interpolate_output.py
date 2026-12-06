@@ -126,7 +126,7 @@ def at_cell_centers(source):
         centered["time"] = source["time"]
 
     if "y" in centered.dims:
-        centered["height"] = centered["height"].expand_dims(y=centered["y"].values).transpose("level", "y", "x")
+        centered["height"] = centered["height"].expand_dims(y=centered.sizes["y"]).transpose("level", "y", "x")
 
     return centered
 
@@ -213,8 +213,15 @@ def interpolate_file(source_path, target_path):
         if name in centered.variables:
             target[name].attrs = centered[name].attrs
 
-    # The routine computes in double precision. A field is written in the precision that it has on model levels.
-    encoding = {name: {"dtype": centered[name].dtype} for name in target.data_vars}
+    # The routine computes in double precision. A field is written in the precision that it has on model
+    # levels. Only the interpolated fields have missing values, so the rest gets no fill value.
+    encoding = {name: {} for name in target.variables}
+
+    for name, variable in target.variables.items():
+        if name in target.data_vars:
+            encoding[name]["dtype"] = centered[name].dtype
+        if name == "z" or "z" not in variable.dims:
+            encoding[name]["_FillValue"] = None
 
     target.to_netcdf(target_path, encoding=encoding)
 
