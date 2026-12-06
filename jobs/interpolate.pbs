@@ -4,7 +4,8 @@
 #
 # Three steps: time_series_to_netcdf.jl writes the slices and the sections as NetCDF files,
 # interpolate_output.py interpolates them, the statistics and the snapshot with the organizers'
-# routine, and animate_interpolation.jl makes the animation.
+# routine, and animate_interpolation.jl makes the animation. At full size the job takes 16 to 18
+# minutes, and its largest step, the interpolation of the snapshot, 14 GB of memory.
 #
 # Variables passed with `qsub -v`:
 #   RUN_DIR              directory of the run: holds settings.env and the output, and gets the
