@@ -16,14 +16,18 @@ For each of them it reads `case_name_<file>.nc` from `output_directory` and writ
 `case_name_<file>_interpolated.nc` there. File names after the case select which ones. The x-y slices
 are not interpolated, because they hold a single model level.
 
+The common grid is continued here above 3000 m, with the same spacing, to the top of the domain at
+5000 m. Its levels below 3000 m are those of the protocol.
+
 The interpolation is done by `intdata` of the organizers' routine, which is in
 Rauchoecker_QJRMS_TABLES/interpolation_routine/interpolation_tables.py. It sets the conventions:
 
   - The interpolation is linear in the vertical and is done column by column, from the heights of
     the cell centers above z = 0, which is the foot of the ridge. Nothing is interpolated in the
     horizontal.
-  - Levels outside the cell centers of a column are NaN. These are the levels below the terrain
-    and those between the surface and the lowest cell center.
+  - Levels outside the cell centers of a column are NaN. These are the levels below the terrain,
+    those between the surface and the lowest cell center, and those above the highest cell center,
+    which is half a cell below the top of the domain.
   - The dimensions are (z, x), and (y, z, x) for the snapshot.
 
 The heights of the common grid and the horizontal coordinates are set here, as the main part of
@@ -61,16 +65,18 @@ with contextlib.redirect_stdout(io.StringIO()):
 
 files = ("statistics", "snapshot", "slices", "sections")
 
-# Heights of the common grid: `znew` of interpolation_tables.py. The small offset keeps the lowest
-# level, which is nominally at the lowest cell center, inside the range of the cell centers.
-levels = np.arange(5. + 1e-6, 3000., 10.)
+# Heights of the common grid: `znew` of interpolation_tables.py, which ends at 3000 m, continued to
+# the top of the domain. The small offset keeps the lowest level, which is nominally at the lowest
+# cell center, inside the range of the cell centers.
+domain_height = 5000.
+levels = np.arange(5. + 1e-6, domain_height, 10.)
 
 # Staggered dimensions, with the dimension of the cell centers and whether the domain is periodic there
 staggered = (("xf", "x", True), ("yf", "y", True), ("zf", "z", False))
 
-vertical_grid = ("common grid of the protocol: heights above z = 0, from a linear interpolation along each "
-                 "column with the organizers' routine (interpolation_tables.py); NaN below the lowest cell "
-                 "center of a column")
+vertical_grid = ("common grid of the protocol, continued above 3000 m to the top of the domain: heights above "
+                 "z = 0, from a linear interpolation along each column with the organizers' routine "
+                 "(interpolation_tables.py); NaN below the lowest and above the highest cell center of a column")
 
 
 def mean_of_neighbors(values, axis, periodic):
@@ -265,9 +271,9 @@ def main(directory, case, selected):
         target = interpolate_file(source_path, target_path)
 
         fields = [name for name, field in target.data_vars.items() if "z" in field.dims]
-        below = float(np.isnan(target[fields[0]]).mean())
+        outside = float(np.isnan(target[fields[0]]).mean())
         print(f"Wrote {target_path} with {len(fields)} fields on {dict(target.sizes)}, "
-              f"{100 * below:.1f} % of the points below the lowest cell center", flush=True)
+              f"{100 * outside:.1f} % of the points outside the cell centers of their column", flush=True)
 
 
 if __name__ == "__main__":
