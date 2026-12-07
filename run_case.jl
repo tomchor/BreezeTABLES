@@ -81,8 +81,11 @@ simulation.wall_time_limit = setting(Float64, "TABLES_WALL_TIME_LIMIT", Inf)
 
 pickup = get(ENV, "TABLES_PICKUP", "false") == "true"
 
+# The name of every file that the case writes starts with this
+file_prefix = "tables-$case_name"
+
 # `run!` only warns when it finds no checkpoint to pick up, and then starts from the initial condition
-if pickup && !(isdir(output_dir) && any(startswith("$(case_name)_checkpoint_iteration"), readdir(output_dir)))
+if pickup && !(isdir(output_dir) && any(startswith("$(file_prefix)_checkpoint_iteration"), readdir(output_dir)))
     error("TABLES_PICKUP=true, but there is no checkpoint of $case_name in $output_dir")
 end
 
@@ -106,7 +109,7 @@ section_interval = setting(Float64, "TABLES_SECTION_INTERVAL", 1minute)
 
 simulation.output_writers[:sections] = time_series_writer(model, sections;
                                                           content = "averages along y",
-                                                          filename = "$(case_name)_sections",
+                                                          filename = "$(file_prefix)_sections",
                                                           interval = iterations(section_interval),
                                                           time_series_options...)
 
@@ -117,14 +120,14 @@ slice_interval = setting(Float64, "TABLES_SLICE_INTERVAL", 1minute)
 
 simulation.output_writers[:slices] = time_series_writer(model, slices;
                                                         content = "instantaneous slices in the x-z plane",
-                                                        filename = "$(case_name)_slices",
+                                                        filename = "$(file_prefix)_slices",
                                                         indices = (:, Ny ÷ 2, :),
                                                         interval = iterations(slice_interval),
                                                         time_series_options...)
 
 simulation.output_writers[:xy_slices] = time_series_writer(model, slices;
                                                            content = "instantaneous slices on a model level",
-                                                           filename = "$(case_name)_xy_slices",
+                                                           filename = "$(file_prefix)_xy_slices",
                                                            indices = (:, :, argmin(abs.(z_faces .- 500))),
                                                            interval = iterations(slice_interval),
                                                            time_series_options...)
@@ -132,7 +135,7 @@ simulation.output_writers[:xy_slices] = time_series_writer(model, slices;
 # Checkpoints every 30 minutes. The one at 2.5 h is the start of the statistics window.
 simulation.output_writers[:checkpointer] = Checkpointer(model;
                                                         dir = output_dir,
-                                                        prefix = "$(case_name)_checkpoint",
+                                                        prefix = "$(file_prefix)_checkpoint",
                                                         schedule = IterationInterval(iterations(30minutes)))
 
 #####
@@ -151,14 +154,14 @@ run!(simulation; pickup, checkpoint_at_end = isfinite(simulation.wall_time_limit
 if time(simulation) < simulation.stop_time
     @info "Stopped by the wall time limit at t = $(prettytime(simulation)). Continue with TABLES_PICKUP=true."
 else
-    statistics_file = write_statistics(joinpath(output_dir, "$(case_name)_statistics.nc"), statistics, model; case_name)
+    statistics_file = write_statistics(joinpath(output_dir, "$(file_prefix)_statistics.nc"), statistics, model; case_name)
     @info @sprintf("Wrote %s with %d samples from t = %s to t = %s", statistics_file, statistics.samples[],
                    prettytime(statistics.first_sample_time[]), prettytime(statistics.last_sample_time[]))
 
     # Snapshot of the final state (Section 3.1)
-    snapshot_file = write_snapshot(joinpath(output_dir, "$(case_name)_snapshot.nc"), model; case_name)
+    snapshot_file = write_snapshot(joinpath(output_dir, "$(file_prefix)_snapshot.nc"), model; case_name)
     @info "Wrote $snapshot_file"
 
     # This file tells jobs/run_case.pbs that the case is complete
-    touch(joinpath(output_dir, "$(case_name).done"))
+    touch(joinpath(output_dir, "$(file_prefix).done"))
 end

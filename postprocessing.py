@@ -4,13 +4,23 @@ import os
 
 
 def file_prefix(directory, case):
-    """
-    Return the path that the names of the output files of `case` in `directory` start with.
+    """Return the path that the name of every file of `case` in `directory` starts with, as run_case.jl sets it."""
+    return os.path.join(directory, f"tables-{case}")
 
-    The production runs name their files `tables-<case>_...`, and run_case.jl names them `<case>_...`.
+
+def animation_prefix(directory, animations_directory=None):
     """
-    prefixed = any(name.startswith(f"tables-{case}_") for name in os.listdir(directory))
-    return os.path.join(directory, f"tables-{case}" if prefixed else case)
+    Return the path that the names of the animations of the run in `directory` start with.
+
+    An animation is named after its run, so that two runs of a case do not overwrite each other's.
+    Without `animations_directory`, the animations go to animations/ next to this file.
+    """
+    if animations_directory is None:
+        animations_directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animations")
+
+    os.makedirs(animations_directory, exist_ok=True)
+
+    return os.path.join(animations_directory, "tables-" + os.path.basename(os.path.realpath(directory)))
 
 
 def time_label(seconds):

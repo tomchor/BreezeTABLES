@@ -12,9 +12,9 @@ there, all of which run_case.jl writes on model levels:
     slices       instantaneous x-z slices at every output time
     sections     averages along y at every output time
 
-For each of them it reads `case_name_<file>.nc` from `output_directory` and writes
-`case_name_<file>_interpolated.nc` there. File names after the case select which ones. The x-y slices
-are not interpolated, because they hold a single model level.
+For each of them it reads `tables-case_name_<file>.nc` from `output_directory` and writes
+`tables-case_name_<file>_interpolated.nc` there. File names after the case select which ones. The
+x-y slices are not interpolated, because they hold a single model level.
 
 The common grid is continued here above 3000 m, with the same spacing, to the top of the domain at
 5000 m. Its levels below 3000 m are those of the protocol.

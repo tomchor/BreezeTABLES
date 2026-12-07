@@ -1,2 +1,4 @@
 output/
+animations/*
+!animations/.gitkeep
 __pycache__/

@@ -1,12 +1,15 @@
 """
 Animate the x-z slices of a TABLES case on model levels next to the same slices on the common grid.
 
-    python animate_interpolation.py output_directory case_name
+    python animate_interpolation.py output_directory case_name [animations_directory]
 
-Reads `case_name_slices.nc`, the instantaneous x-z slices that run_case.jl writes on model levels,
-and `case_name_slices_interpolated.nc`, the same slices after interpolate_output.py has brought them
-to the common grid with the organizers' routine. Writes `case_name_interpolation.mp4` and
-`case_name_interpolation_final.png` to `output_directory`.
+Reads from `output_directory` `tables-case_name_slices.nc`, the instantaneous x-z slices that
+run_case.jl writes on model levels, and `tables-case_name_slices_interpolated.nc`, the same slices
+after interpolate_output.py has brought them to the common grid with the organizers' routine.
+
+Writes `tables-run_interpolation.mp4` and `tables-run_interpolation_final.png` to
+`animations_directory`, where `run` is the name of the output directory. Without a third argument,
+that is animations/ next to this script.
 
 The rows show two fields in which an error of the interpolation is easy to see. Potential
 temperature increases with height, so a wrong height displaces the isentropes. The vertical velocity
@@ -40,7 +43,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from postprocessing import file_prefix, one_significant_digit, record, time_label
+from postprocessing import animation_prefix, file_prefix, one_significant_digit, record, time_label
 
 km = 1e-3
 isentropes = np.arange(280., 330.25, 0.5)  # K
@@ -101,7 +104,7 @@ def add_axes(figure, left, bottom, width, height):
     return figure.add_axes([left / figure_width, bottom / figure_height, width / figure_width, height / figure_height])
 
 
-def main(directory, case):
+def main(directory, case, animations_directory=None):
     prefix = file_prefix(directory, case)
 
     #####
@@ -241,11 +244,13 @@ def main(directory, case):
     ##### Animation
     #####
 
-    movie_file = f"{prefix}_interpolation.mp4"
+    animation = animation_prefix(directory, animations_directory)
+
+    movie_file = f"{animation}_interpolation.mp4"
     record(figure, movie_file, range(len(times)), draw)
 
     draw(len(times) - 1)
-    image_file = f"{prefix}_interpolation_final.png"
+    image_file = f"{animation}_interpolation_final.png"
     figure.savefig(image_file, dpi=200)
 
     print("Largest difference between the common grid and the reference at any time: "
@@ -254,7 +259,7 @@ def main(directory, case):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
 
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:])

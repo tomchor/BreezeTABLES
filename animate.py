@@ -1,15 +1,17 @@
 """
 Animate the slices and the sections of a TABLES case.
 
-    python animate.py output_directory case_name
+    python animate.py output_directory case_name [animations_directory]
 
 Reads from `output_directory` the files that interpolate_output.py writes on the common grid,
-`case_name_slices_interpolated.nc` (instantaneous x-z slices) and
-`case_name_sections_interpolated.nc` (averages along y), and two files that run_case.jl writes on
-model levels: `case_name_xy_slices.nc` (instantaneous x-y slices) and `case_name_slices.nc`, for the
-position of the x-z slice and the spacing of the levels. Writes `case_name.mp4` and
-`case_name_final.png` there. The files must have been saved at the same times, which is the default
-of run_case.jl.
+`tables-case_name_slices_interpolated.nc` (instantaneous x-z slices) and
+`tables-case_name_sections_interpolated.nc` (averages along y), and two files that run_case.jl
+writes on model levels: `tables-case_name_xy_slices.nc` (instantaneous x-y slices) and
+`tables-case_name_slices.nc`, for the position of the x-z slice and the spacing of the levels. The
+files must have been saved at the same times, which is the default of run_case.jl.
+
+Writes `tables-run.mp4` and `tables-run_final.png` to `animations_directory`, where `run` is the
+name of the output directory. Without a third argument, that is animations/ next to this script.
 
 Left panel: vertical velocity in the x-y slice, which is on a model level. Top right panel: vertical
 velocity in the x-z slice. Bottom right panel: wind across the ridge, averaged along the ridge.
@@ -33,7 +35,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from postprocessing import file_prefix, one_significant_digit, record, time_label
+from postprocessing import animation_prefix, file_prefix, one_significant_digit, record, time_label
 
 km = 1e-3
 damping_base = 3000.  # m, where the damping layer starts
@@ -59,7 +61,7 @@ def color_limit(frames, undamped):
     return max(0.1, one_significant_digit(np.nanquantile(np.abs(frames[:, undamped, :]), 0.999)))
 
 
-def main(directory, case):
+def main(directory, case, animations_directory=None):
     prefix = file_prefix(directory, case)
 
     slices = xr.open_dataset(f"{prefix}_slices_interpolated.nc", decode_times=False)
@@ -194,18 +196,20 @@ def main(directory, case):
     ##### Animation
     #####
 
-    movie_file = f"{prefix}.mp4"
+    animation = animation_prefix(directory, animations_directory)
+
+    movie_file = f"{animation}.mp4"
     record(figure, movie_file, range(len(times)), draw)
 
     draw(len(times) - 1)
-    image_file = f"{prefix}_final.png"
+    image_file = f"{animation}_final.png"
     figure.savefig(image_file, dpi=200)
 
     print(f"Wrote {movie_file} and {image_file}", flush=True)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
 
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:])
