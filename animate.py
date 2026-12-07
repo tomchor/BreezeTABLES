@@ -33,6 +33,7 @@ matplotlib.use("Agg")  # draws without a display
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import ListedColormap
 import xarray as xr
 
 from postprocessing import animation_prefix, file_prefix, one_significant_digit, record, time_label
@@ -45,7 +46,7 @@ dashes = dict(color="black", linestyle="--", linewidth=1)
 
 
 def panel_size(length, height, available_length, available_height):
-    """Return the size of the largest panel with the proportions of a `length` × `height` domain that fits in the available one."""
+    """Return the size of the largest panel with the proportions of a `length` × `height` domain that fits in the available size."""
     scale = min(available_length / length, available_height / height)
     return round(length * scale), round(height * scale)
 
@@ -80,7 +81,6 @@ def main(directory, case, animations_directory=None):
     y = xy_slices["y"].values
     Δx = x[1] - x[0]
     Lx, Ly = x.size * Δx, y.size * (y[1] - y[0])
-    x_faces = x[0] - Δx / 2 + Δx * np.arange(x.size + 1)
 
     if not np.allclose(slices["x"].values, x - x[0]):
         raise SystemExit("The slices on the common grid are not at the x of the x-y slices.")
@@ -99,9 +99,8 @@ def main(directory, case, animations_directory=None):
     y_slice = float(model_levels["y"][0])
     xy_heights = xy_slices["height_w"].values
 
-    # Gray below the lowest level that has a value, which no time changes, and below the terrain
-    lowest = levels[np.argmax(np.isfinite(w_xz[0]), axis=0)] - level_spacing / 2
-    terrain = np.maximum(lowest, slices["surface_height"].values)
+    # Gray below the lowest level that has a value in each column, which is the same at all times
+    terrain = np.where(np.cumsum(np.isfinite(w_xz[0]), axis=0) == 0, 1., np.nan)
 
     # The colour limits are those of the flow below the damping layer
     undamped = levels < damping_base
@@ -143,7 +142,8 @@ def main(directory, case, animations_directory=None):
     if xy_heights.max() - xy_heights.min() < 1:
         ax_xy.set_title(f"Vertical velocity at z = {xy_heights[0]:.0f} m")
     else:
-        ax_xy.set_title(f"Vertical velocity on the model level\nat z = {xy_heights.min():.0f} to {xy_heights.max():.0f} m")
+        lowest_height, highest_height = xy_heights.min(), xy_heights.max()
+        ax_xy.set_title(f"Vertical velocity on the model level\nat z = {lowest_height:.0f} to {highest_height:.0f} m")
 
     # The colours are those of the x-z slice
     image_xy = ax_xy.imshow(w_xy[0], origin="lower", aspect="auto", extent=(0, Lx * km, 0, Ly * km),
@@ -163,9 +163,10 @@ def main(directory, case, animations_directory=None):
         ax = add_axes(figure, x_left, y_bottom, xz_width, xz_height)
         ax.set_title(row_title)
 
-        image = ax.imshow(frames[0], origin="lower", aspect="auto", extent=extent, interpolation="nearest",
-                          cmap=colors, vmin=-limit, vmax=limit)
-        ax.stairs(terrain * km, x_faces * km, fill=True, color=terrain_color, zorder=3)
+        # Every cell has the colour of its value. The terrain is drawn over the isentropes.
+        cells = dict(origin="lower", aspect="auto", extent=extent, interpolation="nearest")
+        image = ax.imshow(frames[0], cmap=colors, vmin=-limit, vmax=limit, **cells)
+        ax.imshow(terrain, cmap=ListedColormap([terrain_color]), zorder=3, **cells)
         ax.set(xlim=(0, Lx * km), ylim=(0, Lz * km), ylabel="z (km)")
 
         if row == 0:
@@ -177,7 +178,8 @@ def main(directory, case, animations_directory=None):
         bar = add_axes(figure, x_left + xz_width + bar_space, y_bottom, bar_width, xz_height)
         figure.colorbar(image, cax=bar, label=label)
 
-        drawn.append({"axes": ax, "image": image, "frames": frames, "isentrope_frames": isentrope_frames, "isentropes": None})
+        drawn.append({"axes": ax, "image": image, "frames": frames,
+                      "isentrope_frames": isentrope_frames, "isentropes": None})
 
     def draw(n):
         title.set_text(title_text + time_label(times[n]))

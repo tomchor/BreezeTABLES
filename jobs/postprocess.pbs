@@ -7,6 +7,10 @@
 # sections, and animate_interpolation.py animates the slices on model levels next to the
 # interpolated ones.
 #
+# At full size the job takes 17 to 20 minutes, of which 14 are for the interpolation. Its largest
+# step, the interpolation of the snapshot, takes 20 GB of memory, and PBS counts up to 28 GB for
+# the job.
+#
 # Variables passed with `qsub -v`:
 #   RUN_DIR               directory of the run: holds settings.env and the output, and gets the
 #                         interpolated files

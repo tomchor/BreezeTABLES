@@ -194,8 +194,9 @@ def main(directory, case, animations_directory=None):
 
         # Every cell has the colour of its value
         image = dict(origin="lower", aspect="auto", interpolation="nearest")
-        images = (panels[0].imshow(on_model_levels(0), extent=extent_drawn, cmap=colors, vmin=limits[0], vmax=limits[1], **image),
-                  panels[1].imshow(on_common_grid(0), extent=extent_common, cmap=colors, vmin=limits[0], vmax=limits[1], **image),
+        field = dict(cmap=colors, vmin=limits[0], vmax=limits[1], **image)
+        images = (panels[0].imshow(on_model_levels(0), extent=extent_drawn, **field),
+                  panels[1].imshow(on_common_grid(0), extent=extent_common, **field),
                   panels[2].imshow(on_common_grid(0), extent=extent_common, cmap="RdBu_r",
                                    vmin=-difference_limit, vmax=difference_limit, **image))
 
