@@ -98,7 +98,9 @@ u, v, w = model.velocities
 outputs = (; u, v, w, t = θ, ww = w^2, wt = w * θ)
 
 # The slices and the sections are NetCDF files with the layout of the snapshot (see `time_series_writer`
-# in protocol_output.jl). A run that is picked up continues the files that it finds.
+# in protocol_output.jl). A run that is picked up continues the files that it finds. They are saved
+# on a `TimeInterval`, so the simulation lands on the output times: where rounding leaves the clock
+# just short of one, it sets the clock to it and warns.
 time_series_options = (; case_name, dir = output_dir, overwrite_files = pickup ? nothing : true)
 
 # Averages along the ridge, on model levels
@@ -110,7 +112,7 @@ section_interval = setting(Float64, "TABLES_SECTION_INTERVAL", 1minute)
 simulation.output_writers[:sections] = time_series_writer(model, sections;
                                                           content = "averages along y",
                                                           filename = "$(file_prefix)_sections",
-                                                          interval = iterations(section_interval),
+                                                          schedule = TimeInterval(section_interval),
                                                           time_series_options...)
 
 # Instantaneous slices on model levels (see animate.py): the x-z slice in the middle of the domain
@@ -122,14 +124,14 @@ simulation.output_writers[:slices] = time_series_writer(model, slices;
                                                         content = "instantaneous slices in the x-z plane",
                                                         filename = "$(file_prefix)_slices",
                                                         indices = (:, Ny ÷ 2, :),
-                                                        interval = iterations(slice_interval),
+                                                        schedule = TimeInterval(slice_interval),
                                                         time_series_options...)
 
 simulation.output_writers[:xy_slices] = time_series_writer(model, slices;
                                                            content = "instantaneous slices on a model level",
                                                            filename = "$(file_prefix)_xy_slices",
                                                            indices = (:, :, argmin(abs.(z_faces .- 500))),
-                                                           interval = iterations(slice_interval),
+                                                           schedule = TimeInterval(slice_interval),
                                                            time_series_options...)
 
 # Checkpoints every 30 minutes. The one at 2.5 h is the start of the statistics window.

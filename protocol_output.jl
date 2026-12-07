@@ -24,7 +24,7 @@ using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.Fields: location
 using Oceananigans.Grids: znode
 using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, ℑzᵃᵃᶜ, Δzᶜᶜᶜ
-using Oceananigans.Utils: AbstractSchedule, launch!
+using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 using NCDatasets
 
@@ -390,38 +390,6 @@ end
 #####
 
 """
-    OncePerIteration(interval)
-
-Schedule that acts at the iterations that are multiples of `interval`, like `IterationInterval`,
-and only once at each of them.
-
-When rounding leaves a sliver of time before the stop time, the simulation skips that step, sets
-the clock to the stop time and calls its output writers a second time at its last iteration.
-With `IterationInterval`, `NetCDFWriter` then writes the final state twice, at two times that
-differ by round-off. One schedule serves one writer.
-"""
-mutable struct OncePerIteration <: AbstractSchedule
-    interval :: Int
-    last_iteration :: Int
-end
-
-OncePerIteration(interval) = OncePerIteration(interval, -1)
-
-function (schedule::OncePerIteration)(model)
-    iteration = model.clock.iteration
-    acts = iteration % schedule.interval == 0 && iteration != schedule.last_iteration
-    acts && (schedule.last_iteration = iteration)
-    return acts
-end
-
-Base.summary(schedule::OncePerIteration) = "OncePerIteration($(schedule.interval))"
-
-# A checkpoint holds nothing of the schedule: a run that continues starts after the iteration of its checkpoint
-Oceananigans.prognostic_state(::OncePerIteration) = nothing
-Oceananigans.restore_prognostic_state!(schedule::OncePerIteration, from) = schedule
-Oceananigans.restore_prognostic_state!(schedule::OncePerIteration, ::Nothing) = schedule
-
-"""
     dimension_name(name, grid, ℓx, ℓy, ℓz, dimension)
 
 Name of the dimension of `NetCDFWriter` for the nodes at the location `(ℓx, ℓy, ℓz)` along
@@ -486,22 +454,21 @@ function write_level_heights(writer::NetCDFWriter, model)
 end
 
 """
-    time_series_writer(model, outputs; case_name, content, interval, kwargs...)
+    time_series_writer(model, outputs; case_name, content, kwargs...)
 
-Return a `NetCDFWriter` that saves `outputs` every `interval` iterations, in a file with the
-layout of the snapshot: the same names for the dimensions and for the fields, the fields on the
-model levels and at their own locations on the staggered grid, and the heights of the levels.
-`content` describes the outputs in the title of the file, and `kwargs` are passed to `NetCDFWriter`.
+Return a `NetCDFWriter` that saves `outputs` in a file with the layout of the snapshot: the same
+names for the dimensions and for the fields, the fields on the model levels and at their own
+locations on the staggered grid, and the heights of the levels. `content` describes the outputs
+in the title of the file. `kwargs`, with the schedule among them, are passed to `NetCDFWriter`.
 
 The fields are in single precision, the default of `NetCDFWriter`.
 """
-function time_series_writer(model, outputs; case_name, content, interval, kwargs...)
+function time_series_writer(model, outputs; case_name, content, kwargs...)
     global_attributes = common_attributes(model, case_name)
     global_attributes["title"] *= ": $content"
     delete!(global_attributes, "time") # every output has its own
 
     writer = NetCDFWriter(model, outputs;
-                          schedule = OncePerIteration(interval),
                           dimension_name_generator = dimension_name,
                           include_grid_metrics = false, # the coordinates and the heights describe the grid
                           output_attributes = time_series_attributes,
