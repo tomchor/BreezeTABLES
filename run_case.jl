@@ -91,7 +91,12 @@ iterations(interval) = max(1, round(Int, interval / Δt))
 u, v, w = model.velocities
 θ = model.formulation.potential_temperature
 
-outputs = (; u, v, w, θ, ww = w^2, wθ = w * θ)
+# Under the names of the protocol, in which `t` is the potential temperature
+outputs = (; u, v, w, t = θ, ww = w^2, wt = w * θ)
+
+# The slices and the sections are NetCDF files with the layout of the snapshot (see `time_series_writer`
+# in protocol_output.jl). A run that is picked up continues the files that it finds.
+time_series_options = (; case_name, dir = output_dir, overwrite_files = pickup ? nothing : true)
 
 # Averages along the ridge, on model levels
 sections = NamedTuple(name => Average(@at((Center, Center, Center), outputs[name]), dims = 2)
@@ -99,30 +104,30 @@ sections = NamedTuple(name => Average(@at((Center, Center, Center), outputs[name
 
 section_interval = setting(Float64, "TABLES_SECTION_INTERVAL", 1minute)
 
-simulation.output_writers[:sections] = JLD2Writer(model, sections;
-                                                  dir = output_dir,
-                                                  filename = "$(case_name)_sections",
-                                                  schedule = IterationInterval(iterations(section_interval)),
-                                                  overwrite_files = !pickup)
+simulation.output_writers[:sections] = time_series_writer(model, sections;
+                                                          content = "averages along y",
+                                                          filename = "$(case_name)_sections",
+                                                          interval = iterations(section_interval),
+                                                          time_series_options...)
 
-# Instantaneous slices on model levels (see animate.jl): the x-z slice in the middle of the domain
-# and the x-y slice on the level whose w is closest to 500 m. There u, v and θ are half a cell higher.
-slices = (; u, v, w, θ)
+# Instantaneous slices on model levels (see animate.py): the x-z slice in the middle of the domain
+# and the x-y slice on the level whose w is closest to 500 m. There u, v and t are half a cell higher.
+slices = (; u, v, w, t = θ)
 slice_interval = setting(Float64, "TABLES_SLICE_INTERVAL", 1minute)
 
-simulation.output_writers[:slices] = JLD2Writer(model, slices;
-                                                dir = output_dir,
-                                                filename = "$(case_name)_slices",
-                                                indices = (:, Ny ÷ 2, :),
-                                                schedule = IterationInterval(iterations(slice_interval)),
-                                                overwrite_files = !pickup)
+simulation.output_writers[:slices] = time_series_writer(model, slices;
+                                                        content = "instantaneous slices in the x-z plane",
+                                                        filename = "$(case_name)_slices",
+                                                        indices = (:, Ny ÷ 2, :),
+                                                        interval = iterations(slice_interval),
+                                                        time_series_options...)
 
-simulation.output_writers[:xy_slices] = JLD2Writer(model, slices;
-                                                   dir = output_dir,
-                                                   filename = "$(case_name)_xy_slices",
-                                                   indices = (:, :, argmin(abs.(z_faces .- 500))),
-                                                   schedule = IterationInterval(iterations(slice_interval)),
-                                                   overwrite_files = !pickup)
+simulation.output_writers[:xy_slices] = time_series_writer(model, slices;
+                                                           content = "instantaneous slices on a model level",
+                                                           filename = "$(case_name)_xy_slices",
+                                                           indices = (:, :, argmin(abs.(z_faces .- 500))),
+                                                           interval = iterations(slice_interval),
+                                                           time_series_options...)
 
 # Checkpoints every 30 minutes. The one at 2.5 h is the start of the statistics window.
 simulation.output_writers[:checkpointer] = Checkpointer(model;

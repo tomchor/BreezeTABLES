@@ -11,14 +11,19 @@
 #
 # Not available without an explicit closure: the subfilter-scale stresses and heat fluxes
 # (`*_sfs`) and the dissipation rates (`eps`, `eps_t`).
+#
+# The file also has the writer of the slices and the sections that run_case.jl saves during the
+# run (`time_series_writer`). The protocol does not ask for them. Their files have the layout of
+# the snapshot, so that interpolate_output.py reads all of them in the same way.
 
 using Breeze
 using Oceananigans
-using Oceananigans: prognostic_state, restore_prognostic_state!
+using Oceananigans: initialize!, prognostic_state, restore_prognostic_state!
 using Oceananigans.Architectures: architecture, on_architecture
+using Oceananigans.Fields: location
 using Oceananigans.Grids: znode
 using Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, ℑzᵃᵃᶜ, Δzᶜᶜᶜ
-using Oceananigans.Utils: launch!
+using Oceananigans.Utils: AbstractSchedule, launch!
 using KernelAbstractions: @kernel, @index
 using NCDatasets
 
@@ -377,4 +382,132 @@ function write_snapshot(path, model; case_name)
     end
 
     return path
+end
+
+#####
+##### Slices and sections during the run
+#####
+
+"""
+    OncePerIteration(interval)
+
+Schedule that acts at the iterations that are multiples of `interval`, like `IterationInterval`,
+and only once at each of them.
+
+When rounding leaves a sliver of time before the stop time, the simulation skips that step, sets
+the clock to the stop time and calls its output writers a second time at its last iteration.
+With `IterationInterval`, `NetCDFWriter` then writes the final state twice, at two times that
+differ by round-off. One schedule serves one writer.
+"""
+mutable struct OncePerIteration <: AbstractSchedule
+    interval :: Int
+    last_iteration :: Int
+end
+
+OncePerIteration(interval) = OncePerIteration(interval, -1)
+
+function (schedule::OncePerIteration)(model)
+    iteration = model.clock.iteration
+    acts = iteration % schedule.interval == 0 && iteration != schedule.last_iteration
+    acts && (schedule.last_iteration = iteration)
+    return acts
+end
+
+Base.summary(schedule::OncePerIteration) = "OncePerIteration($(schedule.interval))"
+
+# A checkpoint holds nothing of the schedule: a run that continues starts after the iteration of its checkpoint
+Oceananigans.prognostic_state(::OncePerIteration) = nothing
+Oceananigans.restore_prognostic_state!(schedule::OncePerIteration, from) = schedule
+Oceananigans.restore_prognostic_state!(schedule::OncePerIteration, ::Nothing) = schedule
+
+"""
+    dimension_name(name, grid, ℓx, ℓy, ℓz, dimension)
+
+Name of the dimension of `NetCDFWriter` for the nodes at the location `(ℓx, ℓy, ℓz)` along
+`dimension`. These are the names of the snapshot: `x`, `y` and `z` for the cell centers, and
+`xf`, `yf` and `zf` for the cell faces. Oceananigans calls the vertical coordinate of a
+terrain-following grid `r`, which is `z` here too, so that all cases have the same names.
+"""
+function dimension_name(name, grid, ℓx, ℓy, ℓz, dimension)
+    ℓ = dimension isa Val{:x} ? ℓx : dimension isa Val{:y} ? ℓy : ℓz
+    name = replace(name, "r" => "z")
+    return ℓ isa Face ? name * "f" : name
+end
+
+const time_series_attributes = Dict(
+    "u" => Dict("long_name" => "wind component along x", "units" => "m s-1"),
+    "v" => Dict("long_name" => "wind component along y", "units" => "m s-1"),
+    "w" => Dict("long_name" => "vertical wind component", "units" => "m s-1"),
+    "t" => Dict("long_name" => "potential temperature", "units" => "K"),
+    "ww" => Dict("long_name" => "square of the vertical wind component", "units" => "m2 s-2"),
+    "wt" => Dict("long_name" => "product of the vertical wind component and the potential temperature", "units" => "K m s-1"),
+
+    # `NetCDFWriter` writes the levels of the reference coordinate, which are the heights over flat terrain
+    "z" => Dict("long_name" => "height of the cell centers where the terrain height is zero", "units" => "m"),
+    "zf" => Dict("long_name" => "height of the cell faces in z where the terrain height is zero", "units" => "m"))
+
+# Names of the heights of the nodes at each location in (x, z), as in the snapshot
+const height_variables = ((Center, Center) => ("height", "height of the cell centers"),
+                          (Face, Center) => ("height_u", "height of the cell faces in x"),
+                          (Center, Face) => ("height_w", "height of the cell faces in z"))
+
+"""
+    write_level_heights(writer, model)
+
+Create the file of `writer` and add what `NetCDFWriter` does not write for a terrain-following
+grid: the terrain height, and the heights of the nodes of the outputs under the names of the
+snapshot (`height`, `height_u` and `height_w`). A run that continues finds them in its file.
+"""
+function write_level_heights(writer::NetCDFWriter, model)
+    initialize!(writer, model)
+
+    grid = model.grid
+    levels = writer.indices[3] isa Colon ? Colon() : UnitRange(writer.indices[3], writer.indices[3])
+    locations = [(LX, LZ) for (LX, LY, LZ) in location.(values(writer.outputs))]
+    meters(long_name) = Dict("long_name" => long_name, "units" => "m")
+
+    NCDataset(writer.filepath, "a") do dataset
+        haskey(dataset, "surface_height") && return nothing
+
+        defVar(dataset, "surface_height", surface_heights(grid, Center()), ("x",); attrib = meters("terrain height"))
+
+        for ((LX, LZ), (name, long_name)) in height_variables
+            (LX, LZ) in locations || continue
+            dimensions = (dimension_name("x", grid, LX(), nothing, nothing, Val(:x)),
+                          dimension_name("z", grid, nothing, nothing, LZ(), Val(:z)))
+            defVar(dataset, name, level_heights(grid, LX(), LZ())[:, levels], dimensions; attrib = meters(long_name))
+        end
+
+        return nothing
+    end
+
+    return nothing
+end
+
+"""
+    time_series_writer(model, outputs; case_name, content, interval, kwargs...)
+
+Return a `NetCDFWriter` that saves `outputs` every `interval` iterations, in a file with the
+layout of the snapshot: the same names for the dimensions and for the fields, the fields on the
+model levels and at their own locations on the staggered grid, and the heights of the levels.
+`content` describes the outputs in the title of the file, and `kwargs` are passed to `NetCDFWriter`.
+
+The fields are in single precision, the default of `NetCDFWriter`.
+"""
+function time_series_writer(model, outputs; case_name, content, interval, kwargs...)
+    global_attributes = common_attributes(model, case_name)
+    global_attributes["title"] *= ": $content"
+    delete!(global_attributes, "time") # every output has its own
+
+    writer = NetCDFWriter(model, outputs;
+                          schedule = OncePerIteration(interval),
+                          dimension_name_generator = dimension_name,
+                          include_grid_metrics = false, # the coordinates and the heights describe the grid
+                          output_attributes = time_series_attributes,
+                          global_attributes,
+                          kwargs...)
+
+    write_level_heights(writer, model)
+
+    return writer
 end

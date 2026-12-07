@@ -4,12 +4,13 @@ Interpolate the output of a TABLES case from model levels to the common grid of 
     python interpolate_output.py output_directory case_name [file ...]
 
 Section 5 of the protocol asks for the output on a common Cartesian grid: heights every 10 m from 5 m
-to 3000 m, and horizontal coordinates that start at zero. This script brings the files of a case there:
+to 3000 m, and horizontal coordinates that start at zero. This script brings four files of a case
+there, all of which run_case.jl writes on model levels:
 
-    statistics   averages over y and over the last 30 minutes, written by run_case.jl
-    snapshot     u, v, w, t and p at the final time, written by run_case.jl
-    slices       instantaneous x-z slices at every output time, written by time_series_to_netcdf.jl
-    sections     averages along y at every output time, written by time_series_to_netcdf.jl
+    statistics   averages over y and over the last 30 minutes
+    snapshot     u, v, w, t and p at the final time
+    slices       instantaneous x-z slices at every output time
+    sections     averages along y at every output time
 
 For each of them it reads `case_name_<file>.nc` from `output_directory` and writes
 `case_name_<file>_interpolated.nc` there. File names after the case select which ones. The x-y slices
@@ -32,7 +33,7 @@ interpolation_tables.py sets them. What this script adds around the routine:
     routine recommend, so that all fields are interpolated from the same heights.
   - It gives the routine the slices and the sections one time at a time, with the dimensions
     (time, z, x) in the files.
-  - It checks every result (see `check`) and copies the attributes of the fields.
+  - It checks every result (see `check`) and copies the names and the units of the fields.
 
 Needs numpy, scipy, xarray and netCDF4, which `module load conda; conda activate npl` provides on
 Casper and Derecho.
@@ -51,6 +52,8 @@ repository = os.path.dirname(os.path.abspath(__file__))
 # Keeps Python from leaving compiled copies of the organizers' files in their folder
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(repository, "Rauchoecker_QJRMS_TABLES", "interpolation_routine"))
+
+from postprocessing import file_prefix
 
 # The organizers' file is a script. Importing it only sets the names of their own files, which it prints.
 with contextlib.redirect_stdout(io.StringIO()):
@@ -88,14 +91,29 @@ def at_cell_centers(source):
 
     All fields are at cell centers, with the vertical dimension `level`. `height` is the height of
     the cell centers, which the routine interpolates from. In a snapshot it gets the dimension y,
-    where the routine looks it up. The horizontal coordinates are distances from the first cell
-    center (Section 5 of the protocol).
+    where the routine looks it up. An x-z slice loses its dimension y, which has one point: each of
+    its fields gets the position of the slice as the attribute `y`. The horizontal coordinates are
+    distances from the first cell center (Section 5 of the protocol).
     """
-    centered = xr.Dataset(attrs=source.attrs)
+    # NetCDFWriter says when and with what it generated its file, which is not the interpolated one
+    attributes = {key: value for key, value in source.attrs.items() if key not in ("date", "Julia", "Oceananigans")}
+    centered = xr.Dataset(attrs=attributes)
+
+    # An x-z slice has one cell center and one cell face along y
+    single = [dimension for dimension in ("y", "yf") if source.sizes.get(dimension) == 1]
 
     for name, field in source.data_vars.items():
         if name in ("height_u", "height_w"):
             continue  # the heights of the cell faces, where no field is left
+
+        # The name and the units still hold at cell centers. The location in the grid, which
+        # NetCDFWriter gives as attributes too, does not.
+        attributes = {key: field.attrs[key] for key in ("long_name", "units") if key in field.attrs}
+
+        for dimension in single:
+            if dimension in field.dims:
+                attributes["y"] = float(source[dimension][0])
+                field = field.squeeze(dimension, drop=True)
 
         values = field.values
         dimensions = list(field.dims)
@@ -107,7 +125,7 @@ def at_cell_centers(source):
                 dimensions[axis] = centers
 
         dimensions = ["level" if dimension == "z" else dimension for dimension in dimensions]
-        centered[name] = (dimensions, values, field.attrs)
+        centered[name] = (dimensions, values, attributes)
 
     # The snapshot does not have the terrain height, which is the height of the lowest cell faces
     if "surface_height" not in source and "height_w" in source:
@@ -117,8 +135,9 @@ def at_cell_centers(source):
     # The routine finds the fields to interpolate by the coordinate of their vertical dimension
     centered["level"] = ("level", source["z"].values, source["z"].attrs)
 
+    # The files of NetCDFWriter have every coordinate of the grid: only those of the fields are kept
     for name in ("x", "y"):
-        if name in source.coords:
+        if name in centered.dims:
             centered[name] = source[name] - source[name].min()
             centered[name].attrs = {"long_name": "distance from the first cell center", "units": "m"}
 
@@ -233,9 +252,7 @@ def main(directory, case, selected):
     if unknown:
         raise SystemExit(f"Unknown files: {', '.join(unknown)}. The files are {', '.join(files)}.")
 
-    # The production runs name their files `tables-<case>_...`, and run_case.jl names them `<case>_...`
-    prefixed = any(name.startswith(f"tables-{case}_") for name in os.listdir(directory))
-    prefix = os.path.join(directory, f"tables-{case}" if prefixed else case)
+    prefix = file_prefix(directory, case)
 
     for file in selected:
         source_path = f"{prefix}_{file}.nc"

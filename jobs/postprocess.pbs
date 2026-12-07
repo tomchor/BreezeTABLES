@@ -1,0 +1,49 @@
+#!/bin/bash -l
+# Post-process a TABLES run on a Casper CPU node: interpolate its output to the common grid, then
+# animate it. Submitted by submit_case.sh.
+#
+# interpolate_output.py interpolates the statistics, the snapshot, the slices and the sections with
+# the organizers' routine. animate.py then animates the case from the interpolated slices and
+# sections, and animate_interpolation.py animates the slices on model levels next to the
+# interpolated ones.
+#
+# Variables passed with `qsub -v`:
+#   RUN_DIR               directory of the run: holds settings.env and the output, and gets the
+#                         interpolated files and the animations
+#   POSTPROCESSING_CODE   directory of the Python scripts and of the organizers' routine: the
+#                         repository, or the copy of the code in a run directory
+#   LOG                   file for the messages of the scripts
+#   INTERPOLATE           false to animate files that are already interpolated (default: true)
+#PBS -A UMCP0061
+#PBS -q casper
+#PBS -l job_priority=regular
+#PBS -l select=1:ncpus=4:mem=32GB
+#PBS -l walltime=02:00:00
+#PBS -r n
+#PBS -j oe
+
+set -eo pipefail
+
+# RUN and CASE
+set -a
+source "$RUN_DIR/settings.env"
+set +a
+
+# The NCAR Python Library has numpy, scipy, xarray and matplotlib, and ncarenv has ffmpeg
+module --force purge
+module load ncarenv/23.10 conda
+conda activate npl
+
+echo "job $PBS_JOBID, post-processing of $RUN on $(hostname), $(date)"
+echo "scripts of $POSTPROCESSING_CODE"
+
+{
+    if [ "${INTERPOLATE:-true}" = true ]; then
+        time python "$POSTPROCESSING_CODE/interpolate_output.py" "$RUN_DIR" "$CASE"
+    fi
+
+    time python "$POSTPROCESSING_CODE/animate.py" "$RUN_DIR" "$CASE"
+    time python "$POSTPROCESSING_CODE/animate_interpolation.py" "$RUN_DIR" "$CASE"
+} 2>&1 | tee "$LOG"
+
+echo "finished $(date)"
