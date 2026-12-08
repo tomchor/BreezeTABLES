@@ -19,11 +19,16 @@
 #   ANIMATIONS            directory that gets the animations
 #   LOG                   file for the messages of the scripts
 #   INTERPOLATE           false to animate files that are already interpolated (default: true)
+#
+# PBS writes to the address when the job ends, which is when a case is done if its chain submitted
+# the job, and when it aborts the job.
 #PBS -A UMCP0061
 #PBS -q casper
 #PBS -l job_priority=regular
 #PBS -l select=1:ncpus=4:mem=48GB
 #PBS -l walltime=02:00:00
+#PBS -M tchor@umd.edu
+#PBS -m ae
 #PBS -r n
 #PBS -j oe
 

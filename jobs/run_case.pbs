@@ -3,16 +3,23 @@
 # its job. When the segment ends it submits the next one, which continues from the last checkpoint,
 # or the jobs that post-process the case and compute its spectra once it is complete.
 #
-# Submitted by submit_case.sh, which sets the resources, the name and the log file on the qsub
-# command line.
+# Submitted by submit_case.sh, which sets the name and the log file on the qsub command line, and
+# the GPU, the wall time and the address of the mail when they are given as settings.
 #
 # Variables passed with `qsub -v`:
 #   RUN_DIR   directory of the run: holds settings.env and the copy of the code in code/, both made by
 #             submit_case.sh, and gets the output
 #   SEGMENT   1 starts the case from its initial condition; later segments pick up the latest checkpoint
+#
+# The GPU is an A100 or an H100 (cc80): they have the 80 GB that the full size needs in double
+# precision. PBS writes to the address when it aborts the job.
 #PBS -A UMCP0061
 #PBS -q casper
 #PBS -l job_priority=regular
+#PBS -l select=1:ncpus=8:ngpus=1:gpu_type=cc80:mem=64GB
+#PBS -l walltime=12:00:00
+#PBS -M tchor@umd.edu
+#PBS -m a
 #PBS -r n
 #PBS -j oe
 

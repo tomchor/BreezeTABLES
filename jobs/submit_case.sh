@@ -18,12 +18,16 @@
 #
 # Settings, given as NAME=value after the case:
 #   RUN            name of the run directory (default: the case)
-#   GPU_TYPE       cc80 (default) for an A100 or an H100, the GPUs with the 80 GB that the full size
-#                  needs in double precision; or a100, h100, v100, ...
-#   WALLTIME       wall time of a segment (default: 12:00:00)
+#   GPU_TYPE       GPU of the segments, for example a100, h100 or v100 (default: the one that
+#                  run_case.pbs asks for)
+#   WALLTIME       wall time of a segment (default: the one that run_case.pbs asks for)
 #   MAX_SEGMENTS   the chain stops after this many segments, complete or not (default: 8)
-#   TABLES_*       settings of run_case.jl. TABLES_WALL_TIME_LIMIT defaults to WALLTIME minus one hour,
-#                  which leaves time to start Julia and to write the last checkpoint and the final files.
+#   EMAIL          address that PBS writes to (default: the one in the job scripts). It writes when
+#                  the post-processing of the case ends, which is when the case is done, and when
+#                  it aborts a job of the chain.
+#   TABLES_*       settings of run_case.jl. TABLES_WALL_TIME_LIMIT defaults to the wall time of a
+#                  segment minus one hour, which leaves time to start Julia and to write the last
+#                  checkpoint and the final files.
 #
 # The settings are written to settings.env in the run directory and apply to every segment.
 #
@@ -44,10 +48,22 @@ set -euo pipefail
 # The repository, or its copy in a run directory when a job of the chain calls this script
 repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# The resources of the jobs and the address of their mail are in the #PBS lines of the job scripts.
+# These functions give the options of qsub that replace them when a setting is given. The select
+# statement is the one of run_case.pbs with another GPU. The settings of a run made before EMAIL
+# was a setting do not have it.
+segment_resources() {
+    [ -z "${GPU_TYPE:-}" ] || echo "-l select=1:ncpus=8:ngpus=1:gpu_type=$GPU_TYPE:mem=64GB"
+    [ -z "${WALLTIME:-}" ] || echo "-l walltime=$WALLTIME"
+}
+
+mail_address() {
+    [ -z "${EMAIL:-}" ] || echo "-M $EMAIL"
+}
+
 submit_segment() { # <run directory> <segment>
     source "$1/settings.env"
-    qsub -N "$RUN-$2" \
-         -l "select=1:ncpus=8:ngpus=1:gpu_type=$GPU_TYPE:mem=64GB" -l "walltime=$WALLTIME" \
+    qsub $(segment_resources) $(mail_address) -N "$RUN-$2" \
          -o "$1/logs/segment$2.pbs.log" \
          -v "RUN_DIR=$1,SEGMENT=$2" \
          "$CODE/jobs/run_case.pbs"
@@ -57,14 +73,14 @@ submit_postprocessing() { # <run directory> <name of the logs> <interpolate firs
     source "$1/settings.env"
 
     # The settings of a run made before the animations had their own directory do not have ANIMATIONS
-    qsub -N "$RUN-$2" -o "$1/logs/$2.pbs.log" \
+    qsub $(mail_address) -N "$RUN-$2" -o "$1/logs/$2.pbs.log" \
          -v "RUN_DIR=$1,POSTPROCESSING_CODE=$repository,ANIMATIONS=${ANIMATIONS:-$repository/animations},LOG=$1/logs/$2.out,INTERPOLATE=$3" \
          "$repository/jobs/postprocess.pbs"
 }
 
 submit_spectra() { # <run directory>
     source "$1/settings.env"
-    qsub -N "$RUN-spectra" -o "$1/logs/spectra.pbs.log" -v "RUN_DIR=$1,SPECTRA_CODE=$repository" \
+    qsub $(mail_address) -N "$RUN-spectra" -o "$1/logs/spectra.pbs.log" -v "RUN_DIR=$1,SPECTRA_CODE=$repository" \
          "$repository/jobs/spectra.pbs"
 }
 
@@ -87,14 +103,15 @@ CASE=$1
 shift
 
 RUN=$CASE
-GPU_TYPE=cc80
-WALLTIME=12:00:00
+GPU_TYPE=
+WALLTIME=
 MAX_SEGMENTS=8
+EMAIL=
 tables_settings=()
 
 for setting in "$@"; do
     case $setting in
-        RUN=* | GPU_TYPE=* | WALLTIME=* | MAX_SEGMENTS=*) declare "$setting" ;;
+        RUN=* | GPU_TYPE=* | WALLTIME=* | MAX_SEGMENTS=* | EMAIL=*) declare "$setting" ;;
         TABLES_*=*) tables_settings+=("$setting") ;;
         *) echo "Unknown setting: $setting"; exit 1 ;;
     esac
@@ -108,11 +125,14 @@ if [ -e "$run_directory/settings.env" ]; then
 fi
 
 if [[ " ${tables_settings[*]} " != *" TABLES_WALL_TIME_LIMIT="* ]]; then
-    IFS=: read -r hours minutes seconds <<< "$WALLTIME"
+    # The wall time of a segment is the setting, or else what run_case.pbs asks for
+    walltime=${WALLTIME:-$(sed -n 's/^#PBS -l walltime=//p' "$repository/jobs/run_case.pbs")}
+
+    IFS=: read -r hours minutes seconds <<< "$walltime"
     wall_time_limit=$((10#$hours * 3600 + 10#$minutes * 60 + 10#$seconds - 3600))
 
     if [ "$wall_time_limit" -le 0 ]; then
-        echo "WALLTIME=$WALLTIME leaves no time for the default wall time limit: set TABLES_WALL_TIME_LIMIT"
+        echo "A wall time of $walltime leaves no time for the default wall time limit: set TABLES_WALL_TIME_LIMIT"
         exit 1
     fi
 
@@ -137,6 +157,7 @@ echo "$(git -C "$repository" describe --always --dirty) of $repository" > "$run_
     echo "GPU_TYPE=$GPU_TYPE"
     echo "WALLTIME=$WALLTIME"
     echo "MAX_SEGMENTS=$MAX_SEGMENTS"
+    echo "EMAIL=$EMAIL"
     for setting in "${tables_settings[@]}"; do
         echo "$setting"
     done
