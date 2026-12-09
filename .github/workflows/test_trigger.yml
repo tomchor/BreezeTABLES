@@ -1,0 +1,76 @@
+name: Test Trigger
+
+# Starts the tests of a pull request when someone comments "test" on it.
+#
+# GitHub runs this workflow as it is on the default branch, for every comment on an issue or on a
+# pull request. The job below acts on a comment that starts with "test", on a pull request, by
+# someone who can write to the repository. It then starts the Tests workflow (CI.yml) as it is on
+# the branch of the pull request. Each job of that workflow reports its own commit status.
+on:
+  issue_comment:
+    types: [created]
+
+# The job asks for what it needs
+permissions: {}
+
+jobs:
+  dispatch:
+    name: Dispatch the tests on the branch of the pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # The repository is public, so anyone can comment. Only its owner, the members of its
+    # organization and its collaborators start the tests.
+    if: >-
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, 'test') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+
+    permissions:
+      actions: write        # to start the Tests workflow
+      contents: read
+      issues: write         # to react to the comment
+      pull-requests: write
+
+    steps:
+      - name: React to the comment
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.reactions.createForIssueComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: context.payload.comment.id,
+              content: 'rocket',
+            });
+
+      # The branch name is chosen by the author of the pull request. It reaches the shell as an
+      # environment variable and never as part of a command.
+      - name: Find the branch and the commit of the pull request
+        id: pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          pull_request=$(gh api "repos/$REPOSITORY/pulls/$NUMBER")
+          head_repository=$(jq -r '.head.repo.full_name' <<< "$pull_request")
+
+          # The Tests workflow runs the code of the branch, so the branch has to be one of this repository
+          if [ "$head_repository" != "$REPOSITORY" ]; then
+            echo "::error::The tests run for branches of $REPOSITORY, and this pull request comes from $head_repository."
+            exit 1
+          fi
+
+          {
+            echo "branch=$(jq -r '.head.ref' <<< "$pull_request")"
+            echo "sha=$(jq -r '.head.sha' <<< "$pull_request")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start the Tests workflow on the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ steps.pull_request.outputs.branch }}
+          SHA: ${{ steps.pull_request.outputs.sha }}
+        run: gh workflow run CI.yml --repo "$REPOSITORY" --ref "$BRANCH" -f head_sha="$SHA"

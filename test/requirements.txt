@@ -1,0 +1,15 @@
+# Python packages that the post-processing scripts use, for the tests on GitHub:
+#
+#     pip install -r test/requirements.txt
+#
+# The versions are those of the environment that post-processes the production runs, the NCAR
+# Python Library with Python 3.12 (`module load conda; conda activate npl` on Casper and Derecho).
+# With them the tests run the organizers' routine on the libraries that write the files we send.
+# matplotlib is for the animations, which also need the ffmpeg program.
+numpy==1.26.4
+scipy==1.16.0
+pandas==2.3.1
+xarray==2025.7.1
+cftime==1.6.4
+netCDF4==1.7.2
+matplotlib==3.10.3
