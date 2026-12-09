@@ -217,6 +217,7 @@ def main(directory, case, animations_directory=None):
         figure.colorbar(images[2], cax=bar, label=f"difference ({units})")
 
         drawn.append({"panels": panels, "images": images, "units": units, "isentropes": [], "largest": 0.,
+                      "difference_limit": difference_limit,
                       "frames": (on_model_levels, on_common_grid, reference)})
 
     def draw(n):
@@ -229,9 +230,13 @@ def main(directory, case, animations_directory=None):
             Δ = difference(on_common_grid(n), reference(n))
             row["largest"] = max(row["largest"], largest(Δ))
 
+            # The differences are drawn up to the limits of their colours. Matplotlib draws an infinite
+            # value as a missing one, which would hide a point where only one of the two has a value.
+            limit = row["difference_limit"]
+
             images[0].set_data(on_model_levels(n))
             images[1].set_data(on_common_grid(n))
-            images[2].set_data(Δ)
+            images[2].set_data(np.clip(Δ, -limit, limit))
             panels[2].set_title(f"Common grid minus reference: at most {largest(Δ):.1e} {row['units']}")
 
             for isentropes_drawn in row["isentropes"]:
