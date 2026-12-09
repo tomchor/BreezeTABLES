@@ -6,7 +6,9 @@ name: Tests
 # purpose: the tests of a pull request run only when they are asked for.
 on:
   push:
-    branches: [main]
+    # tc/tests is listed while its pull request is open: a "test" comment cannot start a workflow
+    # that is not on main yet. This line goes back to [main] before the merge.
+    branches: [main, tc/tests]
   workflow_dispatch:
     inputs:
       head_sha:
