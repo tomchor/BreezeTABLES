@@ -11,9 +11,9 @@
 #     runs          small runs of run_case.jl with restarts, then spectra.jl and
 #                   interpolate_output.py, and the checks of every file (test_runs.jl)
 #
-# Everything runs on a CPU at reduced size and takes about a quarter of an hour. `runs` also needs
-# Python with the packages of test/requirements.txt, and ffmpeg for the animations. On Casper and
-# Derecho that is
+# Everything runs on a CPU at reduced size and takes about ten minutes on four cores. `runs` also
+# needs Python with the packages of test/requirements.txt, and ffmpeg for the animations. On
+# Casper and Derecho that is
 #
 #     module load ncarenv/23.10 conda && conda activate npl
 #

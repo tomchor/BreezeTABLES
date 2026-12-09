@@ -10,7 +10,7 @@ Breeze.jl simulations for the TABLES large-eddy simulation intercomparison, orga
 
 ## Tests
 
-- `julia --project test/runtests.jl` runs the tests at reduced size on a CPU, in about a quarter of an hour. Its header lists the groups and what they need.
+- `julia --project test/runtests.jl` runs the tests at reduced size on a CPU, in about ten minutes on four cores. Its header lists the groups and what they need.
 - On GitHub, the tests of a pull request start when someone with write access comments `test` on it (`.github/workflows/`). They do not run on their own for a pull request.
 - `julia --project test/test_output.jl <directory> <case>` checks the files of a finished run against the protocol. It is the check to run on the production runs before they are sent.
 - The numbers of the protocol that the tests use are in `test/utilities.jl`, written independently of `tables.jl`. A change of the setup has to be made in both.

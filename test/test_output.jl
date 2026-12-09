@@ -63,8 +63,7 @@ that follow it with linear decay up to a lid at 5 km, and the spacing of the set
 Return the heights of the levels where the terrain is zero.
 """
 function test_center_heights(height, case, settings)
-    centers, faces, terrain = horizontal_grid(case, settings)
-    Nz = size(height, 2)
+    terrain = last(horizontal_grid(case, settings))
 
     # The levels over flat ground, from the column with the lowest terrain
     reference = (height[1, :] .- terrain[1]) ./ (1 - terrain[1] / protocol_domain_height)
@@ -140,7 +139,7 @@ function test_statistics_file(prefix, case, settings)
 
         height = raw(dataset, "height")
         surface = raw(dataset, "surface_height")
-        centers, faces, terrain = horizontal_grid(case, settings)
+        terrain = last(horizontal_grid(case, settings))
 
         @testset "grid" begin
             # Section 5: x starts at zero
@@ -231,7 +230,7 @@ function test_snapshot_file(prefix, case, settings)
             @test isapprox(raw(snapshot, "y"), Δx .* ((1:Ny) .- 0.5); atol = 1e-9) && isapprox(raw(snapshot, "yf"), Δx .* (0:Ny-1); atol = 1e-9)
 
             height = raw(snapshot, "height")
-            reference = test_center_heights(height, case, settings)
+            test_center_heights(height, case, settings)
 
             # The faces in z: from the terrain to the lid, with the cell centers halfway
             height_w = raw(snapshot, "height_w")
@@ -275,8 +274,8 @@ end
 
 function test_slices_file(prefix, case, settings)
     NCDataset(prefix * "_slices.nc") do slices
-        (; Nx, Ny, Δx) = settings
-        centers, faces, terrain = horizontal_grid(case, settings)
+        (; Ny, Δx) = settings
+        terrain = last(horizontal_grid(case, settings))
         times = test_times(slices, settings.slice_interval, settings)
 
         # One x-z plane in the middle of the domain, every field at its own points
@@ -332,7 +331,7 @@ end
 
 function test_sections_file(prefix, case, settings)
     NCDataset(prefix * "_sections.nc") do sections
-        centers, faces, terrain = horizontal_grid(case, settings)
+        terrain = last(horizontal_grid(case, settings))
         times = test_times(sections, settings.section_interval, settings)
 
         # Averages along y at the cell centers
@@ -546,7 +545,6 @@ function test_interpolated_snapshot(prefix, case, settings)
         NCDataset(prefix * "_snapshot_interpolated.nc") do common
             levels = test_common_levels(common)
             heights = raw(model, "height")
-            Nx, Nz = size(heights)
             Ny = model.dim["y"]
 
             @test Set(keys(common)) == Set((snapshot_names..., "surface_height", "x", "y", "z"))
