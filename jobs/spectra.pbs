@@ -10,6 +10,8 @@
 #PBS -l job_priority=regular
 #PBS -l select=1:ncpus=4:mem=16GB
 #PBS -l walltime=01:00:00
+#PBS -M tchor@umd.edu
+#PBS -m a
 #PBS -r n
 #PBS -j oe
 
