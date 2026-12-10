@@ -1,0 +1,38 @@
+#!/bin/bash -l
+# Write the files that the protocol asks for of a TABLES run (protocol_files.py), on a Casper CPU
+# node, from the files that interpolate_output.py has written. Submitted by submit_case.sh.
+#
+# Variables passed with `qsub -v`:
+#   RUN_DIR               directory of the run: holds settings.env and the interpolated files, and
+#                         gets the files of the protocol
+#   POSTPROCESSING_CODE   directory of protocol_files.py: the repository, or the copy of the code in
+#                         a run directory
+#   SURNAME               surname of the person who sends the files, which ends their names
+#PBS -A UMCP0061
+#PBS -q casper
+#PBS -l job_priority=regular
+#PBS -l select=1:ncpus=1:mem=16GB
+#PBS -l walltime=01:00:00
+#PBS -M tchor@umd.edu
+#PBS -m a
+#PBS -r n
+#PBS -j oe
+
+set -eo pipefail
+
+# RUN and CASE
+set -a
+source "$RUN_DIR/settings.env"
+set +a
+
+# The NCAR Python Library has numpy, xarray and netCDF4
+module --force purge
+module load ncarenv/23.10 conda
+conda activate npl
+
+echo "job $PBS_JOBID, files of the protocol of $RUN on $(hostname), $(date)"
+echo "protocol_files.py of $POSTPROCESSING_CODE"
+
+time python "$POSTPROCESSING_CODE/protocol_files.py" "$RUN_DIR" "$CASE" "$SURNAME" 2>&1 | tee "$RUN_DIR/logs/protocol_files.out"
+
+echo "finished $(date)"
