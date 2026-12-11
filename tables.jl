@@ -6,7 +6,8 @@
 #
 # Configuration: fully compressible dynamics with acoustic substepping, a terrain-following
 # (Gal-Chen) vertical coordinate for the ridge cases, fifth-order WENO advection with no explicit
-# subfilter-scale closure (implicit large-eddy simulation), and a neutral log-law wall model.
+# subfilter-scale closure (implicit large-eddy simulation), and a Monin-Obukhov wall model with
+# the stability function of Högström (1996).
 #
 # TODO: once all cases work, consider adding an explicit subfilter-scale closure. The protocol
 # requests subfilter-scale stresses, heat fluxes and dissipation (Section 3), which an implicit
@@ -22,6 +23,8 @@ using Breeze.TerrainFollowingDiscretization: TerrainFollowingVerticalDiscretizat
                                              materialize_terrain!
 using Printf
 using Random
+
+include("similarity_drag_coefficient.jl")
 
 #####
 ##### Initial profiles (Section 2)
@@ -196,33 +199,48 @@ end
 #####
 ##### Wall model and surface heat flux (Section 1.4)
 #####
-##### Neutral log law applied locally at the first cell center, at height z₁ above the surface:
+##### Monin-Obukhov similarity applied locally at the first cell center, at height z₁ above the surface:
 #####
-#####   u★ = κ |U(z₁)| / log(z₁ / z₀),   τ = - ρ u★² U / |U|
+#####   κ |U(z₁)| / u★ = log(z₁ / z₀) - Ψ(z₁ / L) + Ψ(z₀ / L),   L = - u★³ θ₀ / (κ g w′θ′),
 #####
-##### This is the definition of u★ used for the output variable `ust` (Section 3.1).
+#####   τ = - ρ u★² U / |U|
 #####
-##### TODO: replace the neutral log law with a stability-corrected Monin-Obukhov wall model
-##### (Obukhov length from the prescribed heat flux) once the simulations are confirmed to work.
+##### with the heat flux w′θ′ of the protocol and the stability function Ψ of Högström (1996). Both
+##### relations are solved for u★ by `SimilarityDragCoefficient` (similarity_drag_coefficient.jl),
+##### which returns (u★ / |U|)². Without a heat flux this is the logarithmic law.
+#####
+##### This u★ is not the output variable `ust`, which Section 3.1 defines with the logarithmic law
+##### whatever the wall model (protocol_output.jl).
 #####
 
-@inline log_law_drag_coefficient(z₁, p) = (p.von_karman_constant / log(z₁ / p.roughness_length))^2
-
-@inline function x_momentum_flux(i, j, grid, clock, fields, p)
+@inline function x_momentum_flux(i, j, grid, clock, fields, drag_coefficient)
     ρ = ℑxᶠᵃᵃ(i, j, 1, grid, fields.ρᵈ)
     u = @inbounds fields.u[i, j, 1]
     v = ℑxyᶠᶜᵃ(i, j, 1, grid, fields.v)
     z₁ = Δzᶠᶜᶜ(i, j, 1, grid) / 2
-    return - ρ * log_law_drag_coefficient(z₁, p) * sqrt(u^2 + v^2) * u
+    U = sqrt(u^2 + v^2)
+    return - ρ * drag_coefficient(U, z₁) * U * u
 end
 
-@inline function y_momentum_flux(i, j, grid, clock, fields, p)
+@inline function y_momentum_flux(i, j, grid, clock, fields, drag_coefficient)
     ρ = ℑyᵃᶠᵃ(i, j, 1, grid, fields.ρᵈ)
     u = ℑxyᶜᶠᵃ(i, j, 1, grid, fields.u)
     v = @inbounds fields.v[i, j, 1]
     z₁ = Δzᶜᶠᶜ(i, j, 1, grid) / 2
-    return - ρ * log_law_drag_coefficient(z₁, p) * sqrt(u^2 + v^2) * v
+    U = sqrt(u^2 + v^2)
+    return - ρ * drag_coefficient(U, z₁) * U * v
 end
+
+"The drag coefficient of the wall model of `model`, which the boundary conditions of ρu and of ρv hold."
+wall_drag_coefficient(model) = model.momentum.ρu.boundary_conditions.bottom.condition.parameters
+
+"A description of the wall model with the drag coefficient `coefficient`, for the attributes of the output files."
+wall_model_description(coefficient::SimilarityDragCoefficient{<:Any, Nothing}) =
+    @sprintf("logarithmic law with a roughness length of %g m", coefficient.roughness_length)
+
+wall_model_description(coefficient::SimilarityDragCoefficient) =
+    @sprintf("Monin-Obukhov similarity with a roughness length of %g m, a surface buoyancy flux of %.4g m2 s-3 and the dimensionless shear (1 - %g z/L)^(-1/4)",
+             coefficient.roughness_length, coefficient.buoyancy_flux, coefficient.stability_function.γᴰ)
 
 # The protocol prescribes the kinematic flux w′θ′. The flux of ρθ uses the density of the first cell.
 @inline potential_temperature_flux(i, j, grid, clock, fields, p) =
@@ -274,6 +292,8 @@ Keyword arguments
 - `time_discretization`: default `SplitExplicitTimeDiscretization()`, Wicker-Skamarock RK3 with
   acoustic substeps chosen from an acoustic Courant number of 0.5.
 - `roughness_length` (m), `kinematic_heat_flux` (K m s⁻¹), `base_pressure` (Pa): Section 1.4.
+- `wall_stability_function`: stability function of the wall model, by default that of Högström
+  (1996) as Breeze has it. `nothing` gives the logarithmic law.
 - `coriolis_parameter` (s⁻¹): Section 1.7.
 - `damping_base` (m), `damping_coefficient` (s⁻¹): Section 1.3.
 - `timestepper_kwargs`: forwarded to `AtmosphereModel`, for example
@@ -288,6 +308,7 @@ function tables_model(grid, case;
                       coriolis_parameter = 1e-4,
                       damping_base = 3000,
                       damping_coefficient = 1/300,
+                      wall_stability_function = StabilityFunction(eltype(grid)),
                       timestepper_kwargs = NamedTuple())
 
     FT = eltype(grid)
@@ -321,17 +342,23 @@ function tables_model(grid, case;
                w = damp(w_damping),
                θ = damp(θ_damping))
 
-    # Surface fluxes (Section 1.4)
-    wall = (; von_karman_constant = FT(0.4), roughness_length = FT(roughness_length))
+    # Surface fluxes (Section 1.4). The wall model needs the buoyancy flux of the heating,
+    # g w′θ′ / θ₀, with θ₀ the potential temperature of the sounding at z = 0.
+    thermodynamic_constants = ThermodynamicConstants(FT)
+    buoyancy_flux = thermodynamic_constants.gravitational_acceleration * kinematic_heat_flux / sounding(0)
+
+    drag_coefficient = SimilarityDragCoefficient(FT; roughness_length, buoyancy_flux,
+                                                 stability_function = wall_stability_function)
+
     heating = (; kinematic_heat_flux = FT(kinematic_heat_flux))
 
-    ρu_bcs = FieldBoundaryConditions(bottom = FluxBoundaryCondition(x_momentum_flux; discrete_form = true, parameters = wall))
-    ρv_bcs = FieldBoundaryConditions(bottom = FluxBoundaryCondition(y_momentum_flux; discrete_form = true, parameters = wall))
+    ρu_bcs = FieldBoundaryConditions(bottom = FluxBoundaryCondition(x_momentum_flux; discrete_form = true, parameters = drag_coefficient))
+    ρv_bcs = FieldBoundaryConditions(bottom = FluxBoundaryCondition(y_momentum_flux; discrete_form = true, parameters = drag_coefficient))
     ρθ_bcs = FieldBoundaryConditions(bottom = FluxBoundaryCondition(potential_temperature_flux; discrete_form = true, parameters = heating))
 
     boundary_conditions = (ρu = ρu_bcs, ρv = ρv_bcs, ρθ = ρθ_bcs)
 
-    return AtmosphereModel(grid; dynamics, coriolis, advection, forcing,
+    return AtmosphereModel(grid; dynamics, coriolis, advection, forcing, thermodynamic_constants,
                            boundary_conditions, timestepper_kwargs)
 end
 

@@ -19,6 +19,8 @@ const protocol_coriolis_parameter = 1e-4  # Section 1.7
 const protocol_heat_flux = 0.12         # Section 1.4, in K m/s
 const protocol_roughness_length = 0.1
 const von_karman_constant = 0.4         # Section 3.1
+const surface_potential_temperature = 300.0  # at z = 0 in the organizers' sounding files, in K
+const gravitational_acceleration = 9.81      # that of Breeze, in m/s²
 const protocol_noise_amplitude = 0.25   # Section 1.5
 
 # Variables of the statistics, under the names of Sections 3.1 and 3.2
@@ -99,6 +101,60 @@ Height of a level of a terrain-following grid with linear decay (Gal-Chen and So
 where the terrain height is `terrain`, given the height `reference` of the level over flat ground.
 """
 level_height(reference, terrain) = terrain + reference * (1 - terrain / protocol_domain_height)
+
+#####
+##### The wall model
+#####
+##### Monin-Obukhov similarity theory from its definition, without the closed form of the
+##### integrated stability function that Breeze has and without the iteration of
+##### similarity_drag_coefficient.jl: the wind profile is integrated numerically.
+#####
+
+"Dimensionless shear (κ z / u★) ∂u/∂z of Högström (1996) in an unstable surface layer, at ζ = z / L ≤ 0."
+reference_shear(ζ) = (1 - 19.3 * ζ)^(-1/4)
+
+"""
+    shear_integral(z₁, inverse_length; intervals = 2000)
+
+Return the integral of `reference_shear(z * inverse_length)` over log(z) from the roughness length
+to `z₁`, by Simpson's rule. Times u★ / κ it is the wind at `z₁`, and without stratification it is
+log(z₁ / z₀).
+"""
+function shear_integral(z₁, inverse_length; intervals = 2000)
+    t = range(log(protocol_roughness_length), log(z₁), length = intervals + 1)
+    shear = reference_shear.(exp.(t) .* inverse_length)
+    return step(t) / 3 * (shear[1] + shear[end] + 4 * sum(shear[2:2:end-1]) + 2 * sum(shear[3:2:end-2]))
+end
+
+"""
+    reference_friction_velocity(U, z₁; heat_flux = protocol_heat_flux)
+
+Return the friction velocity u★ of a surface layer with the wind speed `U` at the height `z₁` and
+the kinematic heat flux `heat_flux` at the surface, which has to be upward or zero: the solution of
+
+    κ U / u★ = ∫ φ(z / L) d(log z) from z₀ to z₁,   L = -u★³ θ₀ / (κ g w′θ′)
+
+found by bisection. A larger u★ makes the left side smaller and the right side larger.
+"""
+function reference_friction_velocity(U, z₁; heat_flux = protocol_heat_flux)
+    κ = von_karman_constant
+    inverse_length(u★) = -κ * gravitational_acceleration * heat_flux / (surface_potential_temperature * u★^3)
+    excess(u★) = κ * U / u★ - shear_integral(z₁, inverse_length(u★))
+
+    # Not less than under the logarithmic law, where the excess is zero or positive
+    low = κ * U / log(z₁ / protocol_roughness_length) * (1 - 1e-12)
+    high = 100.0
+
+    for _ in 1:200
+        middle = (low + high) / 2
+        excess(middle) > 0 ? (low = middle) : (high = middle)
+    end
+
+    return (low + high) / 2
+end
+
+"Drag coefficient (u★ / U)² of `reference_friction_velocity`."
+reference_drag_coefficient(U, z₁; kwargs...) = (reference_friction_velocity(U, z₁; kwargs...) / U)^2
 
 #####
 ##### The staggered grid

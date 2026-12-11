@@ -14,6 +14,8 @@
 #     TABLES_UNIFORM_HEIGHT     height in m below which the vertical spacing is uniform (default: 3000)
 #     TABLES_MAX_DZ             largest vertical spacing in m (default: 40)
 #     TABLES_DT                 time step in s (default: 0.2)
+#     TABLES_WALL_MODEL         similarity for Monin-Obukhov similarity with the heat flux of the
+#                               protocol, or logarithmic for the logarithmic law (default: similarity)
 #     TABLES_STOP_TIME          duration in s (default: 10800)
 #     TABLES_SECTION_INTERVAL   time in s between outputs of y-averaged sections (default: 60)
 #     TABLES_SLICE_INTERVAL     time in s between outputs of instantaneous x-z and x-y slices (default: 60)
@@ -63,10 +65,15 @@ grid = tables_grid(arch, FT, case; Nx, Ny, Δx, z_faces)
 # Stochastic rounding removes the resulting bias (see "Round-off in reduced precision" in the Breeze docs).
 timestepper_kwargs = FT === Float32 ? (; rounding = StochasticRounding()) : NamedTuple()
 
-model = tables_model(grid, case; timestepper_kwargs)
+# The wall model: Monin-Obukhov similarity, or the logarithmic law that the runs used before it
+wall_model = get(ENV, "TABLES_WALL_MODEL", "similarity")
+wall_model in ("similarity", "logarithmic") || error("TABLES_WALL_MODEL is $wall_model: it has to be similarity or logarithmic")
+wall_stability_function = wall_model == "similarity" ? StabilityFunction(FT) : nothing
+
+model = tables_model(grid, case; timestepper_kwargs, wall_stability_function)
 set_tables_initial_condition!(model, case)
 
-@info "TABLES case $case_name" grid model
+@info "TABLES case $case_name" grid model wall_model
 @info @sprintf("Pressure imbalance of the initial state: %.2e Pa", maximum_pressure_imbalance(model))
 
 simulation = tables_simulation(model; Δt, stop_time,

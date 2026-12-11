@@ -34,8 +34,14 @@ A. Rauchöcker confirmed the following by email on 26 November 2026.
 
 ## Model table of the manuscript
 
-The organizers asked for a row for Breeze in the model table of the manuscript (`tab:model_list` in `ModelIntercomparison_Manuscript.tex` of the Overleaf project), describing the current setup. The row has to be updated when the wall model (issue #2) or the closure (issue #3) changes. The current setup is:
+The organizers asked for a row for Breeze in the model table of the manuscript (`tab:model_list` in `ModelIntercomparison_Manuscript.tex` of the Overleaf project), describing the current setup. The row has to be updated when the wall model or the closure (issue #3) changes. The current setup is:
 
 | Model name | Eqns. | Space discretization | Terrain implementation | SGS | Wall model |
 |---|---|---|---|---|---|
-| Breeze | Compress. | finite volume | terrain following | none (implicit, fifth-order WENO) | neutral log law |
+| Breeze | Compress. | finite volume | terrain following | none (implicit, fifth-order WENO) | Monin-Obukhov similarity (Högström 1996) |
+
+## Wall model
+
+- The stress at the surface comes from Monin-Obukhov similarity theory applied at the lowest level, with the heat flux of the protocol and the stability function of Högström (1996) that Breeze has (issue #2). Without a heat flux it is the logarithmic law that the runs used before.
+- `similarity_drag_coefficient.jl` solves the relations of the theory for the friction velocity. It is written to move into Breeze: when a version of Breeze has it, use that one and remove the file.
+- The output variable `ust` is not the friction velocity of the wall model. Section 3.1 of the protocol defines it with the logarithmic law, whatever the wall model, and `protocol_output.jl` follows that.
