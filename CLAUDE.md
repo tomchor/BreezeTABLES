@@ -15,6 +15,15 @@ Breeze.jl simulations for the TABLES large-eddy simulation intercomparison, orga
 - `julia --project test/test_output.jl <directory> <case>` checks the files of a finished run against the protocol. It is the check to run on the production runs before they are sent.
 - The numbers of the protocol that the tests use are in `test/utilities.jl`, written independently of `tables.jl`. A change of the setup has to be made in both.
 
+## Files for the organizers
+
+- Section 5 of the protocol asks for three files per case on the common grid, named `tables_<case>_<content>_breeze_<surname>.nc` with the contents `statistics`, `snapshots` and `spectra`. These names keep the underscores of the protocol, while the other files of a run start with `tables-`. The surname is that of the person who sends the files. It is not written in the repository: ask for it.
+- `protocol_files.py` writes them from the interpolated files of a finished run, so after `interpolate_output.py`. On Casper: `jobs/submit_case.sh --protocol-files <run directory> <surname>`. The chain of jobs of a run does not make them.
+- They have the 300 levels of the protocol, from 5 m to 2995 m, as the PDF and the code of the organizers' routine say. The README of the routine says 4995 m. The interpolated files continue up to the top of the domain.
+- Their spectra are computed by `protocol_files.py` from the snapshots on the common grid. The spectra of `spectra.jl` are on model levels and are not sent.
+- `test/test_output.jl` checks them with the other files of the run when they are in its directory.
+- They go to the organizers in one `.tar.gz` or `.zip`, uploaded with a voucher from S. Serafin. The voucher expires in a few days, so it is asked for only when everything is ready (end of the protocol).
+
 ## Confirmed by the organizers
 
 A. Rauchöcker confirmed the following by email on 26 November 2026.

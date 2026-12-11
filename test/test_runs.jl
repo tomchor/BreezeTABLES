@@ -1,5 +1,5 @@
-# End-to-end tests: small runs of run_case.jl, with restarts, then spectra.jl and
-# interpolate_output.py, and checks of every file that they write.
+# End-to-end tests: small runs of run_case.jl, with restarts, then spectra.jl,
+# interpolate_output.py and protocol_files.py, and checks of every file that they write.
 #
 #     julia --project test/runtests.jl runs
 #
@@ -85,13 +85,15 @@ run_case(run, directory, log; settings = (;)) =
 
 """
 Run `run` in `directory`, then compute its spectra and interpolate its output, as the jobs after a
-run do. Return whether the run finished and whether each of the two steps after it did.
+run do, and write the files of the protocol from the interpolated files. Return whether the run
+finished and whether each of the three steps after it did.
 """
 function run_and_post_process(run, directory, log)
     ran = run_case(run, directory, log)
     spectra = ran && run_logged(julia_script("spectra.jl", directory, run.case), log)
     interpolated = ran && run_logged(python_script("interpolate_output.py", directory, run.case), log)
-    return (; ran, spectra, interpolated)
+    protocol = interpolated && run_logged(python_script("protocol_files.py", directory, run.case, "test"), log)
+    return (; ran, spectra, interpolated, protocol)
 end
 
 "The last lines of the file `log`, for the message of a test that failed."
@@ -293,6 +295,89 @@ function test_spectra_of_sines(directory, log)
     return nothing
 end
 
+"""
+Write a file with the layout of an interpolated snapshot to `directory`, as that of the case
+`sines`, whose lines along y have the spectra of `write_sines`. Its lowest level has no values in
+the first column, as below a ridge. Return the amplitudes that it uses, its random lines and the
+spacing of the wavenumbers.
+"""
+function write_interpolated_sines(directory; Nx = 2, Ny = 16, Δy = 20.0)
+    y = Δy .* (0:Ny-1)
+    Ly = Ny * Δy
+    Nz = length(common_levels)
+    wave(n, phase) = reshape(cos.(2π * n .* y ./ Ly .+ phase), 1, 1, Ny)
+    amplitude = [i + k / 200 for i in 1:Nx, k in 1:Nz, j in 1:1]
+
+    # y starts at zero here, so the shortest wave is at its crests and troughs without a phase
+    fields = (; t = 300 .+ amplitude .* wave(3, 0.4),
+                u = amplitude .* wave(1, 1.0) .+ 0.5 .* amplitude .* wave(5, 2.0),
+                p = 1e5 .+ amplitude .* wave(Ny ÷ 2, 0.0),
+                v = fill(4.0, Nx, Nz, Ny),
+                w = randn(Xoshiro(3), Nx, Nz, Ny))
+
+    foreach(field -> field[1, 1, :] .= NaN, fields)
+
+    NCDataset(joinpath(directory, "tables-sines_snapshot_interpolated.nc"), "c") do dataset
+        defDim(dataset, "x", Nx);  defDim(dataset, "z", Nz);  defDim(dataset, "y", Ny)
+        defVar(dataset, "x", Δy .* (0:Nx-1), ("x",))
+        defVar(dataset, "y", collect(y), ("y",))
+        defVar(dataset, "z", collect(common_levels), ("z",))
+        defVar(dataset, "surface_height", zeros(Nx), ("x",))
+
+        # (y, z, x) in the order of Python, as interpolate_output.py writes them
+        for name in snapshot_names
+            defVar(dataset, name, fields[Symbol(name)], ("x", "z", "y"); fillvalue = NaN,
+                   attrib = Dict("long_name" => "line $name", "units" => "1"))
+        end
+    end
+
+    return amplitude, fields.w, 2π / Ly
+end
+
+"The spectra of protocol_files.py of the lines of `write_interpolated_sines`, on the levels of the protocol."
+function test_protocol_spectra_of_sines(directory, log)
+    amplitude, w, Δκ = write_interpolated_sines(directory)
+    @test run_logged(python_script("protocol_files.py", directory, "sines", "test"), log)
+
+    # The statistics are not there: protocol_files.py skips them
+    @test sort(readdir(directory)) == ["tables-sines_snapshot_interpolated.nc", "tables_sines_snapshots_breeze_test.nc", "tables_sines_spectra_breeze_test.nc"]
+
+    N = length(protocol_levels)
+    defined = trues(size(amplitude, 1), N)
+    defined[1, 1] = false
+
+    NCDataset(joinpath(directory, "tables_sines_spectra_breeze_test.nc")) do spectra
+        Nκ = spectra.dim["kappa"]
+        @test raw(spectra, "kappa") ≈ Δκ .* (1:Nκ)
+        @test spectra.dim["z"] == N
+
+        # A wave of amplitude A has the variance A² / 2, all of it at its own wavenumber
+        expected(waves...) = [sum(n == m ? (a * amplitude[i, k, 1])^2 / 2 / Δκ : 0.0 for (m, a) in waves) for i in axes(amplitude, 1), k in 1:N, n in 1:Nκ]
+
+        # The spectra in the order (x, z, kappa) of Julia: missing for the missing line, right elsewhere
+        function matches(name, density)
+            ours = raw(spectra, name)
+            return all(isnan, ours[1, 1, :]) && !any(isnan, ours[defined, :]) &&
+                   largest(ours[defined, :] .- density[defined, :]) <= 1e-6 * largest(density[defined, :])
+        end
+
+        @test matches("t", expected(3 => 1))
+        @test matches("u", expected(1 => 1, 5 => 0.5))
+
+        # The shortest wave is sampled at its crests and troughs only: its variance is A²
+        @test matches("p", expected(Nκ => sqrt(2)))
+        @test matches("v", zeros(size(amplitude, 1), N, Nκ))
+
+        # Random lines: the sum over the wavenumbers gives the variance
+        lines = w[:, 1:N, :]
+        variance = dropdims(sum(abs2, lines .- sum(lines; dims = 3) ./ size(lines, 3); dims = 3); dims = 3) ./ size(lines, 3)
+        total = dropdims(sum(Float64.(raw(spectra, "w")); dims = 3); dims = 3) .* Δκ
+        @test isapprox(total[defined], variance[defined]; rtol = 1e-6)
+    end
+
+    return nothing
+end
+
 #####
 ##### Interpolation of a profile that is linear in height
 #####
@@ -349,7 +434,8 @@ end
 @testset "runs" begin
     root = haskey(ENV, "TABLES_TEST_OUTPUT") ? mkpath(abspath(ENV["TABLES_TEST_OUTPUT"])) : mktempdir()
     directories = (; flat = joinpath(root, "flat"), ridge = joinpath(root, "ridge"), restart = joinpath(root, "restart"),
-                     sines = joinpath(root, "sines"), line = joinpath(root, "line"), animations = joinpath(root, "animations"))
+                     sines = joinpath(root, "sines"), protocol_sines = joinpath(root, "protocol_sines"),
+                     line = joinpath(root, "line"), animations = joinpath(root, "animations"))
 
     # Nothing of an earlier test may be left: a run would continue its files
     foreach(directory -> rm(directory; recursive = true, force = true), directories)
@@ -371,6 +457,7 @@ end
 
     # Meanwhile, what needs no run
     @testset "spectra of known lines" test_spectra_of_sines(directories.sines, log_file(:sines))
+    @testset "spectra of known lines on the common grid" test_protocol_spectra_of_sines(directories.protocol_sines, log_file(:protocol_sines))
     @testset "interpolation of a profile that is linear in height" test_interpolation_of_a_line(directories.line, log_file(:line))
 
     @testset "interpolate_output.py without its files" begin
@@ -381,11 +468,20 @@ end
         @test !run_logged(python_script("interpolate_output.py", empty, "flat_u00", "spectra"), log_file(:line))
     end
 
+    @testset "protocol_files.py without its files" begin
+        # The files that are not there are skipped. The parts of the names of the protocol are
+        # separated by underscores, which a surname cannot have.
+        empty = mktempdir()
+        @test run_logged(python_script("protocol_files.py", empty, "flat_u00", "test"), log_file(:line))
+        @test isempty(readdir(empty))
+        @test !run_logged(python_script("protocol_files.py", empty, "flat_u00", "two_names"), log_file(:line))
+    end
+
     flat, ridge, restart = fetch(flat), fetch(ridge), fetch(restart)
 
     @testset "the runs and their post-processing finish" begin
-        @test flat.ran && flat.spectra && flat.interpolated
-        @test ridge.ran && ridge.spectra && ridge.interpolated
+        @test flat.ran && flat.spectra && flat.interpolated && flat.protocol
+        @test ridge.ran && ridge.spectra && ridge.interpolated && ridge.protocol
         @test restart.stopped && restart.continued && restart.continued_again
 
         all(flat) || show_log(log_file(:flat))

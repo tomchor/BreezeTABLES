@@ -8,8 +8,9 @@
 #                   against the protocol, the organizers' files, versions (test_consistency.jl)
 #     setup         tables.jl against the protocol, on small models (test_setup.jl)
 #     statistics    the turbulence statistics against their definitions (test_statistics.jl)
-#     runs          small runs of run_case.jl with restarts, then spectra.jl and
-#                   interpolate_output.py, and the checks of every file (test_runs.jl)
+#     runs          small runs of run_case.jl with restarts, then spectra.jl,
+#                   interpolate_output.py and protocol_files.py, and the checks of every file
+#                   (test_runs.jl)
 #
 # Everything runs on a CPU at reduced size and takes about ten minutes on four cores. `runs` also
 # needs Python with the packages of test/requirements.txt, and ffmpeg for the animations. On

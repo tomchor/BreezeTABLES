@@ -43,6 +43,13 @@
 # always uses the copy of the code in the run directory. The post-processing and the spectra use
 # the scripts that belong to the submit_case.sh that is called: called from the repository,
 # --animate animates a run again after animate.py has changed.
+#
+# The files to send to the organizers are not made by the chain. To write them in the run
+# directory, from the files that the post-processing has interpolated (protocol_files.py):
+#
+#     jobs/submit_case.sh --protocol-files <run directory> <surname>
+#
+# where <surname> is the surname of the person who sends them, which ends their names.
 set -euo pipefail
 
 # The repository, or its copy in a run directory when a job of the chain calls this script
@@ -84,6 +91,13 @@ submit_spectra() { # <run directory>
          "$repository/jobs/spectra.pbs"
 }
 
+submit_protocol_files() { # <run directory> <surname>
+    source "$1/settings.env"
+    qsub $(mail_address) -N "$RUN-protocol" -o "$1/logs/protocol_files.pbs.log" \
+         -v "RUN_DIR=$1,POSTPROCESSING_CODE=$repository,SURNAME=$2" \
+         "$repository/jobs/protocol_files.pbs"
+}
+
 if [[ ${1:-} == --* ]]; then
     # The jobs need the absolute path of the run directory
     run_directory=$(cd "$2" && pwd -P)
@@ -93,6 +107,7 @@ if [[ ${1:-} == --* ]]; then
         --postprocess) submit_postprocessing "$run_directory" postprocessing true ;;
         --animate) submit_postprocessing "$run_directory" animation false ;;
         --spectra) submit_spectra "$run_directory" ;;
+        --protocol-files) submit_protocol_files "$run_directory" "${3:?give the surname of the person who sends the files}" ;;
         *) echo "Unknown option: $1"; exit 1 ;;
     esac
 

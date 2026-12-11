@@ -1,5 +1,6 @@
 # Checks of the files of a finished TABLES run: the statistics, the snapshot, the time series,
-# the spectra, and what interpolate_output.py makes of them on the common grid.
+# the spectra, what interpolate_output.py makes of them on the common grid, and the files of the
+# protocol that protocol_files.py makes of those.
 #
 #     julia --project test/test_output.jl output_directory case_name [setting=value ...]
 #
@@ -30,6 +31,11 @@ const protocol_settings = (; Nx = 512, Ny = 1024,            # columns along x a
 # Heights of the common grid (Section 5), continued to the top of the domain. The offset is the
 # one of the organizers' routine.
 const common_levels = (5:10:4995) .+ 1e-6
+
+# The levels of the common grid in the files of the protocol: those below 3 km
+const protocol_levels = filter(<(protocol_damping_base), common_levels)
+
+const protocol_contents = ("statistics", "snapshots", "spectra")
 
 const statistics_names = string.((protocol_means..., protocol_second_moments..., protocol_third_moments...))
 const snapshot_names = ("u", "v", "w", "t", "p")
@@ -617,6 +623,143 @@ function test_interpolated_time_series(prefix, case, kind, settings)
 end
 
 #####
+##### Files of the protocol (Section 5), written by protocol_files.py
+#####
+
+"""
+The path of the file `content` of `case` in `directory` under the name of the protocol,
+`tables_<case>_<content>_breeze_<surname>.nc` whatever the surname, or `nothing` if there is none.
+"""
+function protocol_file(directory, case, content)
+    pattern = Regex("^tables_$(case)_$(content)_breeze_[A-Za-z0-9-]+\\.nc\$")
+    names = filter(name -> occursin(pattern, name), readdir(directory))
+    @test length(names) <= 1
+    return isempty(names) ? nothing : joinpath(directory, first(names))
+end
+
+"Test the heights of a file of the protocol: the 300 levels of the common grid below 3 km."
+function test_protocol_levels(dataset)
+    levels = raw(dataset, "z")
+    @test length(levels) == 300 && isapprox(levels, protocol_levels; atol = 1e-9)
+    @test occursin("2995 m", dataset.attrib["vertical_grid"]) && occursin("interpolation_tables.py", dataset.attrib["vertical_grid"])
+    return nothing
+end
+
+"""
+Test the file of the protocol `path` against the file of interpolate_output.py that it is made
+of, `interpolated`: the same variables with the same dimensions, precision, names and units, the
+same values at the levels of the protocol, which are the lowest ones of `interpolated`, and the
+same attributes but the description of the vertical grid. A field with a dimension y is compared
+on a spread of rows along y.
+"""
+function test_protocol_copy(path, interpolated)
+    NCDataset(path) do ours
+        NCDataset(interpolated) do theirs
+            test_protocol_levels(ours)
+            N = length(protocol_levels)
+
+            @test Set(keys(ours)) == Set(keys(theirs))
+            @test raw(ours, "z") == raw(theirs, "z")[1:N]
+
+            for name in intersect(keys(ours), keys(theirs))
+                name == "z" && continue
+                dimensions = dimnames(theirs[name])
+
+                @test dimnames(ours[name]) == dimensions
+                @test eltype(ours[name].var) == eltype(theirs[name].var)
+                for key in ("long_name", "units")
+                    @test get(ours[name].attrib, key, nothing) == get(theirs[name].attrib, key, nothing)
+                end
+
+                if !("z" in dimensions)
+                    @test raw(ours, name) == raw(theirs, name)
+                elseif dimensions == ("x", "z")
+                    @test isequal(raw(ours, name), theirs[name].var[:, 1:N])
+                else
+                    @test dimensions == ("x", "z", "y")
+                    for j in spread(theirs.dim["y"], 24)
+                        @test isequal(ours[name].var[:, :, j], theirs[name].var[:, 1:N, j])
+                    end
+                end
+            end
+
+            for (key, value) in theirs.attrib
+                key == "vertical_grid" || @test get(ours.attrib, key, nothing) == value
+            end
+        end
+    end
+
+    return nothing
+end
+
+"""
+Test the spectra of the protocol `path` against its snapshots, `snapshots`: one spectrum along y
+at every x and level, at the wavenumbers 2π n / Ly, missing where the line of the snapshots is
+missing, and whose sum times the spacing of the wavenumbers is the variance of its line.
+"""
+function test_protocol_spectra(path, snapshots, settings)
+    NCDataset(path) do spectra
+        NCDataset(snapshots) do lines
+            (; Ny, Δx) = settings
+            Δκ = 2π / (Ny * Δx)
+
+            test_protocol_levels(spectra)
+            @test isapprox(raw(spectra, "kappa"), Δκ .* (1:Ny÷2); rtol = 1e-12)
+            @test spectra["kappa"].attrib["units"] == "rad m-1"
+            @test Set(keys(spectra)) == Set((snapshot_names..., "kappa", "x", "z", "surface_height"))
+
+            for name in ("x", "z", "surface_height")
+                @test raw(spectra, name) == raw(lines, name)
+            end
+
+            @testset "$name" for name in snapshot_names
+                @test dimnames(spectra[name]) == ("x", "z", "kappa")  # (kappa, z, x) in the order of Python
+                @test eltype(spectra[name].var) == Float32
+
+                for k in spread(length(protocol_levels), 12)
+                    line = Float64.(lines[name].var[:, k, :])
+                    density = Float64.(spectra[name].var[:, k, :])
+
+                    # Below the terrain a line has no values, and its spectrum none either
+                    missing_lines = vec(all(isnan, line; dims = 2))
+                    @test vec(any(isnan, line; dims = 2)) == missing_lines
+                    @test isnan.(density) == repeat(missing_lines, 1, size(density, 2))
+
+                    defined = .!missing_lines
+                    variance = vec(sum(abs2, line .- sum(line; dims = 2) ./ Ny; dims = 2))[defined] ./ Ny
+                    @test all(>=(0), density[defined, :])
+                    @test largest(vec(sum(density[defined, :]; dims = 2)) .* Δκ .- variance) <= 1e-5 * largest(variance)
+                end
+            end
+        end
+    end
+
+    return nothing
+end
+
+"""
+Test the files of the protocol of `case` in `directory`, if they are there or `complete`, against
+the interpolated files that they are made of.
+"""
+function test_protocol_files(directory, case, settings; complete)
+    prefix = joinpath(directory, "tables-$case")
+    paths = Dict(content => protocol_file(directory, case, content) for content in protocol_contents)
+
+    for content in protocol_contents
+        if isnothing(paths[content])
+            complete ? (@test !isnothing(paths[content])) : @info "No $content file of the protocol: skipped"
+        end
+    end
+
+    isnothing(paths["statistics"]) || @testset "statistics" test_protocol_copy(paths["statistics"], prefix * "_statistics_interpolated.nc")
+    isnothing(paths["snapshots"]) || @testset "snapshots" test_protocol_copy(paths["snapshots"], prefix * "_snapshot_interpolated.nc")
+    isnothing(paths["spectra"]) || isnothing(paths["snapshots"]) ||
+        @testset "spectra" test_protocol_spectra(paths["spectra"], paths["snapshots"], settings)
+
+    return nothing
+end
+
+#####
 ##### All of the files of a run
 #####
 
@@ -625,8 +768,8 @@ end
 
 Test the files of the finished run of `case` in `directory` against `settings`, which are those
 of the protocol unless given. The statistics and the snapshot have to be there. With `complete`,
-so do the time series, the spectra and the interpolated files. Otherwise the ones that are
-missing are reported and skipped.
+so do the time series, the spectra, the interpolated files and the files of the protocol.
+Otherwise the ones that are missing are reported and skipped.
 """
 function test_output(directory, case; settings = protocol_settings, complete = false)
     case = string(case)
@@ -659,6 +802,8 @@ function test_output(directory, case; settings = protocol_settings, complete = f
                     @testset "$kind" test_interpolated_time_series(prefix, case, kind, settings)
             end
         end
+
+        @testset "files of the protocol" test_protocol_files(directory, case, settings; complete)
     end
 
     return nothing
