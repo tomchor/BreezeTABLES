@@ -7,8 +7,8 @@
 #
 # Both are written on model levels. spectra.jl computes the spectra from the snapshot, and
 # interpolate_output.py interpolates the statistics and the snapshot to the common grid of Section 5
-# with the organizers' routine. Writing the files under the names the protocol asks for is a
-# post-processing step that is not implemented yet.
+# with the organizers' routine. protocol_files.py then writes the files under the names the
+# protocol asks for.
 #
 # Not available without an explicit closure: the subfilter-scale stresses and heat fluxes
 # (`*_sfs`) and the dissipation rates (`eps`, `eps_t`).
@@ -278,6 +278,7 @@ function common_attributes(model, case_name)
     return Dict("title" => "TABLES case $case_name",
                 "model" => "Breeze.jl $(pkgversion(Breeze)) with Oceananigans.jl $(pkgversion(Oceananigans))",
                 "vertical_grid" => "model levels; `height` gives the height of every level above z = 0",
+                "wall_model" => wall_model_description(wall_drag_coefficient(model)),
                 "time" => model.clock.time)
 end
 

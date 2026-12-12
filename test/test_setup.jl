@@ -299,18 +299,111 @@ end
     end
 
     @testset "wall model (Section 1.4)" begin
-        wall = (; von_karman_constant, roughness_length = protocol_roughness_length)
+        κ, z₀ = von_karman_constant, protocol_roughness_length
+        buoyancy_flux = gravitational_acceleration * protocol_heat_flux / surface_potential_temperature
 
-        # At the 5 m of the lowest level of the production runs
-        @test log_law_drag_coefficient(5.0, wall) ≈ (0.4 / log(50))^2
+        logarithmic = SimilarityDragCoefficient(; roughness_length = z₀)
+        heated = SimilarityDragCoefficient(; roughness_length = z₀, buoyancy_flux)
 
-        @testset "stress of the log law over a ridge" begin
+        @testset "without heating: the logarithmic law" begin
+            # At the 5 m of the lowest level of the production runs, whatever the wind
+            @test all(logarithmic(U, 5.0) ≈ (κ / log(50))^2 for U in (0.0, 0.3, 10.0))
+
+            # The same without a stability function, also over a heated surface
+            unstratified = SimilarityDragCoefficient(; roughness_length = z₀, buoyancy_flux, stability_function = nothing)
+            @test unstratified(3.0, 5.0) ≈ (κ / log(50))^2
+        end
+
+        @testset "stability function" begin
+            # Where the surface layer is unstable the dimensionless shear is that of Högström
+            # (1996), and the Ψ of Breeze is its integral: φ = 1 - ζ dΨ/dζ on both sides of ζ = 0
+            parameters = StabilityFunction(Float64)
+            @test all(dimensionless_shear(ζ, parameters) ≈ reference_shear(ζ) for ζ in (-100.0, -1.0, -0.01, 0.0))
+
+            for ζ in (-50.0, -2.0, -0.3, -0.01, 0.02, 0.5, 3.0)
+                δ = 1e-5 * abs(ζ)
+                slope = (integrated_stability_momentum(ζ + δ, parameters) - integrated_stability_momentum(ζ - δ, parameters)) / 2δ
+                @test isapprox(dimensionless_shear(ζ, parameters), 1 - ζ * slope; rtol = 1e-7)
+            end
+        end
+
+        @testset "with the heat flux of the protocol" begin
+            # The friction velocity u★ = √Cᴰ |U| gives the wind profile of similarity theory,
+            # κ |U| / u★ = ∫ φ(z / L) d(log z) from z₀ to z₁ with L = -u★³ θ₀ / (κ g w′θ′), which
+            # utilities.jl integrates numerically: at the 5 m of the production runs, at the 4 m
+            # over the crest of the 1000 m ridge, and at the 50 m of the small models
+            for z₁ in (5.0, 4.0, 50.0), U in (0.1, 0.5, 1.0, 3.0, 10.0)
+                @test isapprox(heated(U, z₁), reference_drag_coefficient(U, z₁); rtol = 1e-9)
+            end
+
+            # More drag than under the logarithmic law, and the more so the weaker the wind: at
+            # 5 m, 2 % more in a wind of 10 m/s and 2.5 times as much at 1 m/s
+            ratios = [heated(U, 5.0) / logarithmic(U, 5.0) for U in (10.0, 3.0, 1.0, 0.3)]
+            @test issorted(ratios)
+            @test 1.01 < ratios[1] < 1.03
+            @test 2.4 < ratios[3] < 2.5
+
+            # The iteration has converged
+            converged = SimilarityDragCoefficient(; roughness_length = z₀, buoyancy_flux, iterations = 20)
+            @test all(isapprox(heated(U, 5.0), converged(U, 5.0); rtol = 1e-12) for U in (0.1, 1.0, 10.0))
+
+            # In calm air the coefficient is that of a wind of 0.1 m/s: it stays finite, and the
+            # stress vanishes with the wind
+            @test heated(0.0, 5.0) == heated(0.1, 5.0)
+            @test isfinite(heated(0.0, 5.0))
+
+            # Under a downward heat flux the relations of similarity theory have no solution in weak wind
+            @test_throws ArgumentError SimilarityDragCoefficient(; roughness_length = z₀, buoyancy_flux = -buoyancy_flux)
+        end
+
+        @testset "what a GPU kernel needs" begin
+            # Plain data, and results in the precision of the model
+            for FT in (Float64, Float32)
+                coefficient = SimilarityDragCoefficient(FT; roughness_length = z₀, buoyancy_flux)
+                @test isbits(coefficient)
+                @test @inferred(coefficient(FT(3), FT(5))) isa FT
+                @test isapprox(coefficient(FT(3), FT(5)), heated(3.0, 5.0); rtol = 1e-5)
+            end
+        end
+
+        @testset "wall model of $name" for name in (:flat_u10, :ridge1000_u00)
+            # The roughness length of the protocol, the buoyancy flux g w′θ′ / θ₀ of its heat
+            # flux, and the stability function of Högström (1996), which was fitted with
+            # κ = 0.4: what the row for Breeze in the model table of the manuscript says (see
+            # CLAUDE.md). A change here changes that row.
+            model, case = small_model(name)
+            coefficient = wall_drag_coefficient(model)
+
+            @test coefficient isa SimilarityDragCoefficient{Float64, StabilityFunction{Float64}}
+            @test coefficient.roughness_length == z₀
+            @test coefficient.buoyancy_flux ≈ buoyancy_flux
+            @test coefficient.von_karman_constant == κ
+            @test coefficient.stability_function.γᴰ == 19.3
+            @test model.momentum.ρv.boundary_conditions.bottom.condition.parameters === coefficient
+
+            # The numbers that the reference solution of the tests uses
+            @test model.thermodynamic_constants.gravitational_acceleration == gravitational_acceleration
+            @test case.sounding(0) == surface_potential_temperature
+
+            # What the output files say about the wall model, and about the logarithmic law
+            # when the model is asked for it
+            @test wall_model_description(coefficient) ==
+                  "Monin-Obukhov similarity with a roughness length of 0.1 m, a surface buoyancy flux of 0.003924 m2 s-3 " *
+                  "and the dimensionless shear (1 - 19.3 z/L)^(-1/4)"
+
+            unstratified, _ = small_model(name; wall_stability_function = nothing)
+            @test wall_drag_coefficient(unstratified).stability_function === nothing
+            @test wall_model_description(wall_drag_coefficient(unstratified)) == "logarithmic law with a roughness length of 0.1 m"
+        end
+
+        @testset "stress over a ridge" begin
             model, case = small_model(:ridge1000_u00; noise_amplitude = 0)
             grid = model.grid
             Nx, Ny, Nz = size(grid)
             set!(model; u = (x, y, z) -> 5 + sin(2π * x / grid.Lx), v = (x, y, z) -> 3 + cos(2π * x / grid.Lx))
 
             fields = Oceananigans.fields(model)
+            coefficient = wall_drag_coefficient(model)
             ρ = values_of(model.dynamics.dry_density)[:, :, 1]
             u = values_of(model.velocities.u)[:, :, 1]
             v = values_of(model.velocities.v)[:, :, 1]
@@ -321,20 +414,22 @@ end
             east(i) = mod1(i + 1, Nx)
             south(j) = mod1(j - 1, Ny)
             north(j) = mod1(j + 1, Ny)
-            drag(z₁) = (von_karman_constant / log(z₁ / protocol_roughness_length))^2
 
-            # τ = -ρ u★² U / |U| with u★ = κ |U| / log(z₁ / z₀), at the points of u and of v. z₁ is
-            # the height of the lowest level above the terrain, which is lower over the crest.
+            # τ = -ρ u★² U / |U| at the points of u and of v, with the u★ of similarity theory for
+            # the wind speed |U| at the height z₁ of the lowest level above the terrain, which
+            # is lower over the crest
             for i in (1, Nx ÷ 4, Nx ÷ 2 + 1, Nx), j in (1, Ny)
                 ρᵘ = (ρ[west(i), j] + ρ[i, j]) / 2
                 vᵘ = (v[west(i), j] + v[i, j] + v[west(i), north(j)] + v[i, north(j)]) / 4
                 z₁ = (zᵘ[i, j, 2] - zᵘ[i, j, 1]) / 2
-                @test x_momentum_flux(i, j, grid, model.clock, fields, wall) ≈ -ρᵘ * drag(z₁) * sqrt(u[i, j]^2 + vᵘ^2) * u[i, j]
+                speed = sqrt(u[i, j]^2 + vᵘ^2)
+                @test x_momentum_flux(i, j, grid, model.clock, fields, coefficient) ≈ -ρᵘ * reference_friction_velocity(speed, z₁)^2 * u[i, j] / speed
 
                 ρᵛ = (ρ[i, south(j)] + ρ[i, j]) / 2
                 uᵛ = (u[i, south(j)] + u[east(i), south(j)] + u[i, j] + u[east(i), j]) / 4
                 z₁ = (zᵛ[i, j, 2] - zᵛ[i, j, 1]) / 2
-                @test y_momentum_flux(i, j, grid, model.clock, fields, wall) ≈ -ρᵛ * drag(z₁) * sqrt(uᵛ^2 + v[i, j]^2) * v[i, j]
+                speed = sqrt(uᵛ^2 + v[i, j]^2)
+                @test y_momentum_flux(i, j, grid, model.clock, fields, coefficient) ≈ -ρᵛ * reference_friction_velocity(speed, z₁)^2 * v[i, j] / speed
             end
 
             z₁ = (zᵘ[:, 1, 2] .- zᵘ[:, 1, 1]) ./ 2
@@ -343,21 +438,33 @@ end
 
         @testset "momentum budget of a flat case with wind" begin
             # Over one step, the drag is all that changes the total momentum along x: the wind
-            # is geostrophic and nothing varies along x and y
-            model, case = small_model(:flat_u10; noise_amplitude = 0)
-            grid = model.grid
-            Nx, Ny, Nz = size(grid)
-            ρ = model.dynamics.dry_density
+            # is geostrophic and nothing varies along x and y. With the heat flux of the
+            # protocol the stress is that of similarity theory, without it that of the
+            # logarithmic law, and so it is with heating when the model is asked for that law.
             z₁ = 50   # half of the lowest layer of the coarse grid
+            logarithmic_law = (κ / log(z₁ / z₀))^2 * 10^2
 
-            stress = (von_karman_constant / log(z₁ / protocol_roughness_length))^2 * 10^2
-            expected = -Δt * stress * sum(ρ[i, j, 1] * Azᶠᶜᶜ(i, j, 1, grid) for i in 1:Nx, j in 1:Ny)
+            @test reference_friction_velocity(10, z₁; heat_flux = 0)^2 ≈ logarithmic_law
+            @test 1.19 < reference_friction_velocity(10, z₁)^2 / logarithmic_law < 1.22
 
-            before = x_momentum(model)
-            time_step!(model, Δt)
+            settings = ((; kinematic_heat_flux = protocol_heat_flux) => reference_friction_velocity(10, z₁)^2,
+                        (; kinematic_heat_flux = 0) => logarithmic_law,
+                        (; wall_stability_function = nothing) => logarithmic_law)
 
-            # The wind of the lowest level drops by 1e-4 of itself during the step, and the stress with it
-            @test isapprox(x_momentum(model) - before, expected; rtol = 5e-4)
+            for (setting, stress) in settings
+                model, case = small_model(:flat_u10; noise_amplitude = 0, setting...)
+                grid = model.grid
+                Nx, Ny, Nz = size(grid)
+                ρ = model.dynamics.dry_density
+
+                expected = -Δt * stress * sum(ρ[i, j, 1] * Azᶠᶜᶜ(i, j, 1, grid) for i in 1:Nx, j in 1:Ny)
+
+                before = x_momentum(model)
+                time_step!(model, Δt)
+
+                # The wind of the lowest level drops by 1e-4 of itself during the step, and the stress with it
+                @test isapprox(x_momentum(model) - before, expected; rtol = 5e-4)
+            end
         end
     end
 
@@ -446,7 +553,7 @@ end
     @testset "numerics" begin
         # What the row for Breeze in the model table of the manuscript says (see CLAUDE.md):
         # compressible, terrain-following, fifth-order WENO and no explicit closure. A change
-        # here changes that row.
+        # here changes that row. Its wall model is tested with the surface fluxes above.
         model, case = small_model(:ridge100_u00)
         @test model.dynamics isa CompressibleDynamics
         @test model.grid.z isa TerrainFollowingVerticalDiscretization

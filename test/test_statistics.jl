@@ -62,8 +62,6 @@ function lowest_level_height(grid)
 end
 
 @testset "statistics" begin
-    wall = (; von_karman_constant, roughness_length = protocol_roughness_length)
-
     @testset "names of the moments" begin
         @test factors(:upwp_res) == [:u, :w]
         @test factors(:tptp_res) == [:t, :t]
@@ -132,10 +130,11 @@ end
         @test all(>(0), ust)
     end
 
-    @testset "friction velocity and wall model agree" begin
-        # The statistics and the wall model of tables.jl each have their own κ and z₀. For a
-        # uniform wind over flat ground, u★² is the stress of the wall model over the density.
-        flat, _ = small_model(:flat_u00; noise_amplitude = 0)
+    @testset "friction velocity and wall model" begin
+        # The friction velocity of the statistics is that of the logarithmic law, as Section 3.1
+        # defines it, with its own κ and z₀. Without heating, the wall model of tables.jl is
+        # that law: for a uniform wind over flat ground, u★² is its stress over the density.
+        flat, _ = small_model(:flat_u00; noise_amplitude = 0, kinematic_heat_flux = 0)
         set!(flat; u = 6, v = -8)
 
         one_sample = TurbulenceStatistics(flat.grid; window_start = 0)
@@ -143,14 +142,28 @@ end
         _, friction_velocity = protocol_statistics(one_sample, flat.grid)
 
         state = Oceananigans.fields(flat)
-        τˣ = x_momentum_flux(2, 2, flat.grid, flat.clock, state, wall)
-        τʸ = y_momentum_flux(2, 2, flat.grid, flat.clock, state, wall)
+        τˣ = x_momentum_flux(2, 2, flat.grid, flat.clock, state, wall_drag_coefficient(flat))
+        τʸ = y_momentum_flux(2, 2, flat.grid, flat.clock, state, wall_drag_coefficient(flat))
         ρ = flat.dynamics.dry_density[2, 2, 1]
 
         @test all(≈(friction_velocity[1]), friction_velocity)
         @test friction_velocity[2] ≈ von_karman_constant * 10 / log(50 / protocol_roughness_length)
         @test friction_velocity[2]^2 ≈ hypot(τˣ, τʸ) / ρ
         @test τˣ < 0 < τʸ   # against the wind
+
+        # With the heat flux of the protocol the surface layer is unstable, and the stress of
+        # the wall model is larger than u★² of the statistics: by 20 % at the 50 m of this grid
+        heated, _ = small_model(:flat_u00; noise_amplitude = 0)
+        set!(heated; u = 6, v = -8)
+
+        state = Oceananigans.fields(heated)
+        τˣ = x_momentum_flux(2, 2, heated.grid, heated.clock, state, wall_drag_coefficient(heated))
+        τʸ = y_momentum_flux(2, 2, heated.grid, heated.clock, state, wall_drag_coefficient(heated))
+        ρ = heated.dynamics.dry_density[2, 2, 1]
+
+        @test hypot(τˣ, τʸ) / ρ ≈ reference_friction_velocity(10, 50)^2
+        @test 1.19 < hypot(τˣ, τʸ) / ρ / friction_velocity[2]^2 < 1.22
+        @test τˣ / τʸ ≈ 6 / -8
     end
 
     @testset "the files of the statistics and of the snapshot" begin
@@ -166,6 +179,10 @@ end
 
                 @test raw(dataset, "ust") == ust
                 @test dataset.attrib["samples_in_time"] == 4
+
+                # The file says which wall model the run had
+                @test dataset.attrib["wall_model"] == wall_model_description(wall_drag_coefficient(model))
+                @test occursin("Monin-Obukhov similarity", dataset.attrib["wall_model"])
 
                 # Section 5: x from zero. The levels are given by their heights.
                 @test raw(dataset, "x") == grid.Lx / Nx .* (0:Nx-1)
@@ -185,6 +202,7 @@ end
                 @test raw(dataset, "w") == Float32.(values_of(w))
                 @test raw(dataset, "t") == Float32.(values_of(model.formulation.potential_temperature))
                 @test raw(dataset, "p") == Float32.(values_of(model.dynamics.pressure))
+                @test dataset.attrib["wall_model"] == wall_model_description(wall_drag_coefficient(model))
 
                 @test raw(dataset, "height") == node_heights(grid, Center(), Center(), Center())[:, 1, :]
                 @test raw(dataset, "height_u") == node_heights(grid, Face(), Center(), Center())[:, 1, :]

@@ -107,6 +107,9 @@ minor(version) = VersionNumber(version.major, version.minor)
             # Section 4, second way of averaging: every time step is a sample
             @test parse(Int, defaults["TABLES_STATISTICS_STRIDE"]) == 1
 
+            # The wall model of the row for Breeze in the model table of the manuscript (see CLAUDE.md)
+            @test defaults["TABLES_WALL_MODEL"] == "similarity"
+
             # The production runs are in double precision. A run starts from the initial
             # condition and without a wall time limit unless it is told otherwise.
             @test defaults["TABLES_FLOAT_TYPE"] == "Float64"
